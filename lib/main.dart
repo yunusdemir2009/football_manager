@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 
 import 'core/game_state.dart';
@@ -9,6 +11,18 @@ void main() {
   runApp(const FootballManagerApp());
 }
 
+class AppScrollBehavior extends MaterialScrollBehavior {
+  const AppScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+      };
+}
+
 class FootballManagerApp extends StatelessWidget {
   const FootballManagerApp({super.key});
 
@@ -17,6 +31,7 @@ class FootballManagerApp extends StatelessWidget {
     return MaterialApp(
       title: 'Futbol Menajer',
       debugShowCheckedModeBanner: false,
+      scrollBehavior: const AppScrollBehavior(),
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.green, brightness: Brightness.dark),

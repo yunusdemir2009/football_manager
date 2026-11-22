@@ -67,6 +67,7 @@ class LeagueSelectScreen extends StatelessWidget {
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final l = snap.data!;
           return ListView.builder(
+            physics: const AlwaysScrollableScrollPhysics(),
             itemCount: l.length,
             itemBuilder: (c, i) => ListTile(
               title: Text('${l[i]['country']} – ${l[i]['name']}'),
@@ -114,6 +115,7 @@ class _TeamSelectScreenState extends State<TeamSelectScreen> {
                 if (!snap.hasData) return const Center(child: CircularProgressIndicator());
                 final t = snap.data!;
                 return ListView.builder(
+                  physics: const AlwaysScrollableScrollPhysics(),
                   itemCount: t.length,
                   itemBuilder: (c, i) => ListTile(
                     title: Text(t[i]['name'] as String),
@@ -203,7 +205,7 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
     final next = g.myFixture(g.week);
-    return ListView(padding: const EdgeInsets.all(16), children: [
+    return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
       Text('Hafta ${g.week} / ${g.totalWeeks}', style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 8),
       if (next == null)
@@ -277,7 +279,7 @@ class _HomeScreenState extends State<HomeScreen> {
   // ---- Tablo ----
   Widget _tableTab() {
     final st = g.standings();
-    return ListView(children: [
+    return ListView(physics: const AlwaysScrollableScrollPhysics(), children: [
       const Padding(
         padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
         child: Row(children: [
@@ -323,7 +325,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final picked = await showModalBottomSheet<Player>(
       context: context,
       builder: (ctx) => SafeArea(
-        child: ListView(shrinkWrap: true, children: [
+        child: ListView(physics: const AlwaysScrollableScrollPhysics(), shrinkWrap: true, children: [
           ListTile(title: Text('${out.name} yerine'), subtitle: const Text('Aynı mevkiden bir oyuncu seçin')),
           if (cands.isEmpty) const ListTile(title: Text('Başka oyuncu yok')),
           for (final p in cands)
@@ -370,7 +372,7 @@ class _HomeScreenState extends State<HomeScreen> {
           onTap: tappable ? () => _pickStarter(p) : null,
         );
 
-    return ListView(children: [
+    return ListView(physics: const AlwaysScrollableScrollPhysics(), children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
         child: Row(children: [
@@ -454,6 +456,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       Expanded(
         child: ListView.builder(
+          physics: const AlwaysScrollableScrollPhysics(),
           itemCount: list.length,
           itemBuilder: (c, i) {
             final p = list[i];
@@ -480,7 +483,7 @@ class _HomeScreenState extends State<HomeScreen> {
   // ---- Finans ----
   Widget _financeTab() {
     final squad = g.squad(g.teamId)..sort((a, b) => b.value.compareTo(a.value));
-    return ListView(padding: const EdgeInsets.all(16), children: [
+    return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
       Card(
         child: ListTile(title: const Text('Bütçe'), trailing: Text(money(g.myTeam.budget))),
       ),

@@ -88,7 +88,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
               subtitle: Text('Kalan değişiklik: ${kMaxSubs - mine.subsUsed}'),
             ),
             Flexible(
-              child: ListView(shrinkWrap: true, children: [
+              child: ListView(physics: const AlwaysScrollableScrollPhysics(), shrinkWrap: true, children: [
                 if (list.isEmpty) const ListTile(title: Text('Bu mevkide yedek yok')),
                 for (final p in list)
                   ListTile(
@@ -225,7 +225,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
       canPop: s.finished && !saving,
       child: Scaffold(
         appBar: AppBar(title: const Text('Canlı Maç'), automaticallyImplyLeading: false),
-        body: ListView(children: [
+        body: ListView(physics: const AlwaysScrollableScrollPhysics(), children: [
           _scoreboard(),
           _stats(),
           _tactics(),
