@@ -18,6 +18,13 @@ class Player {
   int yellows = 0;
   bool get available => injuryWeeks <= 0 && banWeeks <= 0;
 
+  // Kadro gelisimi (Faz 3): moral 0-100 ve kalan sozlesme yili; PlayerState tablosunda saklanir
+  int morale = 70;
+  int contract = 3;
+
+  /// Maca yansiyan guc: moral 70'ten +-30 saparsa en fazla +-1,5 CA.
+  double get effCa => ca + (morale - 70) * 0.05;
+
   Player({
     required this.id,
     required this.name,

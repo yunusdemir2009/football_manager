@@ -31,5 +31,14 @@ python tools/build_game_db.py --src Small_Database.db --out assets/game.db
 - Oyunun oluşturduğu ek tablolar (asset DB'de yok): `Save` (sat, rep, target, start_budget, sacked, closed sütunları), `Offers(team_id, reason)`, `Career(season, team_name, league_name, pos, target, sat, note)`.
 - Kod: `lib/core/career.dart` (saf Dart), testler: `test/career_test.dart`.
 
+## Kadro gelişimi (Faz 3)
+- Antrenman odağı (dengeli/hücum/savunma/gençler): haftalık CA gelişimi (genç +, 30 yaş üstü −); kullanıcının kadrosu için.
+- Moral 0-100: galibiyet/mağlubiyet, oynamayan yıldız, kaptan; maç gücüne ±1,5 CA'ya kadar yansır.
+- Sözleşme (yıl): bitince oyuncu gider; yenileme imza parası + maaş zammı, moral < 45 ise reddeder.
+- AI kulüpleri arasında haftalık takaslar ve sezon arası transfer dönemi; kullanıcının oyuncusuna gelen teklifler (kabul/red).
+- Sezon arası: emeklilik (36+), gençlik akademisi (kullanıcıya 3, AI'ya 2 oyuncu), AI kadro düzeni (27).
+- Ek tablo: `PlayerState(player_id, morale, contract)`; `Save` sütunları `captain`, `training`. Yeni oyuncular `Players` tablosuna eklenir (isimler mevcut havuzdan türetilir).
+- Kod: `lib/core/squad.dart` (saf Dart), testler: `test/squad_test.dart`.
+
 ## Durum
 Bkz. proje özeti. UEFA kupaları henüz simüle edilmiyor (veride `Competitions` tablosu var).

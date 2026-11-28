@@ -49,11 +49,14 @@ class GameDb {
       'start_budget INTEGER',
       'sacked INTEGER DEFAULT 0',
       'closed INTEGER DEFAULT 0',
+      'captain INTEGER', // Faz 3
+      'training INTEGER DEFAULT 0',
     ]) {
       try {
         await db.execute('ALTER TABLE Save ADD COLUMN $col');
       } catch (_) {}
     }
+    await db.execute('CREATE TABLE IF NOT EXISTS PlayerState(player_id INTEGER PRIMARY KEY, morale INTEGER, contract INTEGER)');
     await db.execute('CREATE TABLE IF NOT EXISTS Offers(team_id INTEGER PRIMARY KEY, reason TEXT)');
     await db.execute('CREATE TABLE IF NOT EXISTS Career('
         'id INTEGER PRIMARY KEY AUTOINCREMENT, season INTEGER, team_name TEXT, league_name TEXT, '
@@ -77,6 +80,8 @@ class GameDb {
   Future<List<Map<String, Object?>>> allClubs() => db.rawQuery(
       'SELECT t.id, t.name, t.league_id, t.budget, l.country, l.name AS lname, l.strength '
       'FROM Teams t JOIN Leagues l ON l.id = t.league_id');
+
+  Future<List<Map<String, Object?>>> playerStates() => db.query('PlayerState');
 
   Future<List<Map<String, Object?>>> offers() => db.query('Offers');
 

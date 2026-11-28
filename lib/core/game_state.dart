@@ -6,6 +6,7 @@ import '../data/game_db.dart';
 import 'career.dart';
 import 'engine.dart';
 import 'match.dart';
+import 'squad.dart';
 
 const int kMinSquad = 18;
 const int kMaxSquad = 30;
@@ -37,6 +38,12 @@ class GameState {
   Map<int, double> prestige = {};
   List<Offer> offers = [];
   List<Map<String, Object?>> careerLog = [];
+
+  // Kadro gelisimi (Faz 3)
+  Training training = Training.balanced;
+  int captainId = 0;
+  List<String> marketNews = []; // AI kulupleri arasi onemli transferler
+  List<Bid> bids = []; // kullanicinin oyuncusuna gelen teklifler (kalici degil)
 
   // Taktik
   Formation formation = kFormations.first;
@@ -78,6 +85,8 @@ class GameState {
     s.sacked = ((m['sacked'] as int?) ?? 0) == 1;
     s.closed = ((m['closed'] as int?) ?? 0) == 1;
     if (s.target == 0) s._setupSeasonGoals(); // eski kayit
+    s.training = Training.values[((m['training'] as int?) ?? 0).clamp(0, Training.values.length - 1).toInt()];
+    s.captainId = (m['captain'] as int?) ?? 0;
     s.fixtures = (await gdb.fixtures())
         .map((r) => Fixture(r['id'] as int, r['week'] as int, r['home'] as int, r['away'] as int,
             r['hg'] as int?, r['ag'] as int?))
@@ -127,6 +136,16 @@ class GameState {
         .toList();
     players = (await gdb.playersOfLeague(leagueId)).map(Player.fromMap).toList();
     final byId = {for (final p in players) p.id: p};
+    for (final p in players) {
+      p.contract = defaultContract(p.id);
+      p.morale = kBaseMorale;
+    }
+    for (final r in await gdb.playerStates()) {
+      final p = byId[r['player_id'] as int];
+      if (p == null) continue;
+      p.morale = (r['morale'] as int?) ?? kBaseMorale;
+      p.contract = (r['contract'] as int?) ?? p.contract;
+    }
     for (final r in await gdb.statuses()) {
       final p = byId[r['player_id'] as int];
       if (p == null) continue;
@@ -163,6 +182,8 @@ class GameState {
           'start_budget': startBudget,
           'sacked': sacked ? 1 : 0,
           'closed': closed ? 1 : 0,
+          'captain': captainId,
+          'training': training.index,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
@@ -220,8 +241,38 @@ class GameState {
 
   List<Player> get myBench => autoBench(squad(teamId), myXI);
 
-  /// Ilk 11 gecersizse (oyuncu satildi, dizilis uymuyor) otomatik duzelt; sakat/cezali oyunculari degistir.
+  Player? get captain {
+    for (final p in squad(teamId)) {
+      if (p.id == captainId) return p;
+    }
+    return null;
+  }
+
+  void _ensureCaptain() {
+    if (captain != null) return;
+    final sq = squad(teamId);
+    if (sq.isEmpty) return;
+    sq.sort((a, b) => leadershipScore(b).compareTo(leadershipScore(a)));
+    captainId = sq.first.id;
+  }
+
+  Future<void> setCaptain(Player p) async {
+    captainId = p.id;
+    await _saveMeta();
+  }
+
+  Future<void> setTraining(Training t) async {
+    training = t;
+    await _saveMeta();
+  }
+
   void ensureLineup({bool forceAuto = false}) {
+    _ensureLineupCore(forceAuto: forceAuto);
+    _ensureCaptain();
+  }
+
+  /// Ilk 11 gecersizse (oyuncu satildi, dizilis uymuyor) otomatik duzelt; sakat/cezali oyunculari degistir.
+  void _ensureLineupCore({bool forceAuto = false}) {
     final sq = squad(teamId);
     if (forceAuto || !lineupValid(myXI, formation)) {
       xiIds = autoXI(sq, formation).map((p) => p.id).toList();
@@ -368,6 +419,8 @@ class GameState {
     batch.update('Teams', {'budget': myTeam.budget}, where: 'id = ?', whereArgs: [teamId]);
     _applyIncidents(batch);
     final sackNow = _updateBoard(mine);
+    _weeklyDevelopment(batch, mine);
+    _weeklyMarket(batch);
     week++;
     live = null;
     _pending.clear();
@@ -380,6 +433,235 @@ class GameState {
       await _dismiss('Görevden alındı');
     } else if (seasonOver && !closed) {
       await _closeSeason();
+    }
+  }
+
+  // ---- kadro gelisimi (Faz 3) ----
+  String _mil(int v) => '${(v / 1000000).toStringAsFixed(1)}M €';
+
+  void _stateRow(Batch b, Player p) => b.insert(
+      'PlayerState', {'player_id': p.id, 'morale': p.morale, 'contract': p.contract},
+      conflictAlgorithm: ConflictAlgorithm.replace);
+
+  /// Haftalik antrenman gelisimi ve moral (yalnizca kullanicinin kadrosu).
+  void _weeklyDevelopment(Batch batch, Fixture? mine) {
+    final sq = squad(teamId);
+    final top14 = ([...sq]..sort((a, b) => b.ca.compareTo(a.ca))).take(14).map((p) => p.id).toSet();
+    final xi = xiIds.toSet();
+    final capInXI = xi.contains(captainId);
+    int? result;
+    if (mine != null && mine.played) {
+      final isHome = mine.home == teamId;
+      final my = isHome ? mine.hg! : mine.ag!;
+      final opp = isHome ? mine.ag! : mine.hg!;
+      result = my > opp ? 1 : (my == opp ? 0 : -1);
+    }
+    for (final p in sq) {
+      final g = weeklyGrowth(rng,
+          age: p.age, ca: p.ca, pa: p.pa, grp: p.grp, focus: training, morale: p.morale);
+      if (g != 0) {
+        p.ca = (p.ca + g).clamp(1, 99).toInt();
+        p.value = valueOf(p.ca, p.age);
+        batch.update('Players', {'ca': p.ca, 'value': p.value}, where: 'id = ?', whereArgs: [p.id]);
+        if (g > 0) news.add('📈 ${p.name} gelişti (güç ${p.ca}).');
+      }
+      final before = p.morale;
+      p.morale = nextMorale(
+        morale: p.morale,
+        result: result ?? 0,
+        started: xi.contains(p.id) && p.available,
+        star: p.available && top14.contains(p.id) && !xi.contains(p.id),
+        captainInXI: capInXI,
+      );
+      if (before >= 40 && p.morale < 40) news.add('😠 ${p.name} mutsuz (morali düştü).');
+      _stateRow(batch, p);
+    }
+  }
+
+  Map<int, List<Player>> _squadMap() => {for (final t in teams) t.id: squad(t.id)};
+
+  void _applyAiTrade(Batch? batch, AiTrade t) {
+    final buyer = team(t.to);
+    final seller = team(t.from);
+    buyer.budget -= t.fee;
+    seller.budget += t.fee;
+    t.player.teamId = t.to;
+    t.swap.teamId = t.from;
+    t.player.contract = kRenewYears;
+    t.swap.contract = kRenewYears;
+    if (batch != null) {
+      batch.update('Players', {'team_id': t.to}, where: 'id = ?', whereArgs: [t.player.id]);
+      batch.update('Players', {'team_id': t.from}, where: 'id = ?', whereArgs: [t.swap.id]);
+      batch.update('Teams', {'budget': buyer.budget}, where: 'id = ?', whereArgs: [buyer.id]);
+      batch.update('Teams', {'budget': seller.budget}, where: 'id = ?', whereArgs: [seller.id]);
+      _stateRow(batch, t.player);
+      _stateRow(batch, t.swap);
+    }
+    if (t.player.ca >= 55 || t.fee >= 5000000) {
+      marketNews.insert(0, '🔄 ${t.player.name} (${t.player.ca}): ${teamName(t.from)} → ${teamName(t.to)} • ${_mil(t.fee)}');
+      if (marketNews.length > 8) marketNews.removeLast();
+    }
+  }
+
+  /// Haftalik piyasa: AI kulupleri arasi takaslar ve kullanicinin oyuncusuna gelen teklif.
+  void _weeklyMarket(Batch batch) {
+    bids = [];
+    if (rng.nextDouble() < 0.7) {
+      final t = planAiTrade(rng, teams, _squadMap(), teamId);
+      if (t != null) _applyAiTrade(batch, t);
+    }
+    final bid = maybeBid(rng, squad(teamId), teams, teamId);
+    if (bid != null) {
+      bids = [bid];
+      news.add('💰 ${bid.team.name}, ${bid.player.name} için ${_mil(bid.price)} teklif etti (Kulüp sekmesi).');
+    }
+  }
+
+  Future<String?> acceptBid(Bid b) async {
+    final p = b.player;
+    if (p.teamId != teamId) return 'Oyuncu artık sizde değil';
+    if (squad(teamId).length <= kMinSquad) return 'Kadro en az $kMinSquad oyuncu olmalı';
+    if (_groupCount(teamId, p.grp) <= (kMinByGroup[p.grp] ?? 0)) {
+      return 'Bu mevkide en az ${kMinByGroup[p.grp]} oyuncu kalmalı';
+    }
+    if (b.team.budget < b.price) return 'Alıcının bütçesi yetersiz';
+    if (squad(b.team.id).length >= kMaxSquad) return 'Alıcı kulübün kadrosu dolu';
+    myTeam.budget += b.price;
+    b.team.budget -= b.price;
+    p.teamId = b.team.id;
+    p.contract = kRenewYears;
+    bids.remove(b);
+    await _persistTransfer(p, [myTeam, b.team]);
+    final sb = gdb.db.batch();
+    _stateRow(sb, p);
+    await sb.commit(noResult: true);
+    ensureLineup();
+    await _saveTactic();
+    await _saveMeta();
+    return null;
+  }
+
+  void rejectBid(Bid b) => bids.remove(b);
+
+  /// Sozlesme yenile: moral dusukse reddeder; imza parasi odenir, maas artar.
+  Future<String?> renewContract(Player p) async {
+    if (p.teamId != teamId) return 'Oyuncu sizin değil';
+    final refuse = renewalRefusal(p.morale);
+    if (refuse != null) return refuse;
+    final fee = signingFee(p.wage);
+    if (myTeam.budget < fee) return 'Bütçe yetersiz';
+    myTeam.budget -= fee;
+    p.wage = renewedWage(p.wage, p.morale);
+    p.contract = renewYears(p.age);
+    final b = gdb.db.batch();
+    b.update('Players', {'wage': p.wage}, where: 'id = ?', whereArgs: [p.id]);
+    b.update('Teams', {'budget': myTeam.budget}, where: 'id = ?', whereArgs: [teamId]);
+    _stateRow(b, p);
+    await b.commit(noResult: true);
+    return null;
+  }
+
+  /// Sezon arasi: sozlesme bitisleri, emeklilik, genclik, AI kadro duzeni ve transfer donemi.
+  Future<void> _offseasonRoster(List<String> notes) async {
+    // 1) Sozlesmeler
+    for (final p in [...players.where((p) => p.contract <= 0)]) {
+      if (p.teamId != teamId) {
+        p.contract = 2 + rng.nextInt(3);
+        continue;
+      }
+      final canLeave = squad(teamId).length > kMinSquad && _groupCount(teamId, p.grp) > (kMinByGroup[p.grp] ?? 0);
+      final dest = teams.where((t) => t.id != teamId).toList();
+      if (canLeave && dest.isNotEmpty) {
+        final to = dest[rng.nextInt(dest.length)];
+        p.teamId = to.id;
+        p.contract = 2;
+        notes.add('👋 ${p.name} sözleşmesi bitti, ${to.name} takımına gitti.');
+      } else {
+        p.contract = 1;
+        notes.add('✍️ ${p.name} sözleşmesi kadro yetersizliği nedeniyle zorunlu uzatıldı.');
+      }
+    }
+    // 2) Emeklilik, 3) Genclik, 4) AI kadro duzeni
+    final removeIds = <int>[];
+    final pool = [...players];
+    final newRows = <(int, NewPlayer)>[];
+    for (final t in teams) {
+      final sq = squad(t.id);
+      for (final p in releaseCandidates(sq, 999)) {
+        removeIds.add(p.id);
+        if (t.id == teamId) notes.add('🎩 ${p.name} (${p.age}) emekli oldu.');
+      }
+      final remaining = sq.where((p) => !removeIds.contains(p.id)).toList();
+      final room = kMaxSquad - remaining.length;
+      final count = t.id == teamId ? min(3, room) : 2;
+      for (final np in generateYouth(rng, pool, remaining, count)) {
+        newRows.add((t.id, np));
+      }
+      if (t.id != teamId) {
+        for (final p in releaseCandidates(remaining, 27 - count, retire: false)) {
+          removeIds.add(p.id);
+        }
+      }
+    }
+    if (removeIds.isNotEmpty) {
+      final rm = removeIds.toSet();
+      players.removeWhere((p) => rm.contains(p.id));
+      final b = gdb.db.batch();
+      for (final id in rm) {
+        b.delete('Players', where: 'id = ?', whereArgs: [id]);
+        b.delete('PlayerState', where: 'player_id = ?', whereArgs: [id]);
+        b.delete('PlayerStatus', where: 'player_id = ?', whereArgs: [id]);
+      }
+      await b.commit(noResult: true);
+    }
+    final added = <Player>[];
+    await gdb.db.transaction((txn) async {
+      for (final (tid, np) in newRows) {
+        final id = await txn.insert('Players', {
+          'name': np.name,
+          'age': np.age,
+          'team_id': tid,
+          'position': np.position,
+          'grp': np.grp,
+          'finishing': np.finishing,
+          'passing': np.passing,
+          'tackling': np.tackling,
+          'vision': np.vision,
+          'stamina': np.stamina,
+          'ca': np.ca,
+          'pa': np.pa,
+          'value': np.value,
+          'wage': np.wage,
+        });
+        final p = Player(
+          id: id,
+          name: np.name,
+          age: np.age,
+          teamId: tid,
+          position: np.position,
+          grp: np.grp,
+          finishing: np.finishing,
+          passing: np.passing,
+          tackling: np.tackling,
+          vision: np.vision,
+          stamina: np.stamina,
+          ca: np.ca,
+          pa: np.pa,
+          value: np.value,
+          wage: np.wage,
+        )..contract = 3;
+        added.add(p);
+        if (tid == teamId) {
+          final stars = ((np.pa - 40) ~/ 10).clamp(1, 5).toInt();
+          notes.add('🌱 Gençlikten ${np.name} (${np.age}, ${np.position}) kadroya katıldı • potansiyel ${'★' * stars}');
+        }
+      }
+    });
+    players.addAll(added);
+    // 5) Transfer donemi: AI kulupleri arasi takaslar
+    for (var i = 0; i < 10; i++) {
+      final t = planAiTrade(rng, teams, _squadMap(), teamId);
+      if (t != null) _applyAiTrade(null, t);
     }
   }
 
@@ -568,6 +850,7 @@ class GameState {
     myTeam.budget -= price;
     team(from).budget += price;
     p.teamId = teamId;
+    p.contract = kRenewYears;
     await _persistTransfer(p, [myTeam, team(from)]);
     ensureLineup();
     await _saveTactic();
@@ -587,6 +870,7 @@ class GameState {
     myTeam.budget += price;
     to.budget -= price;
     p.teamId = to.id;
+    p.contract = kRenewYears;
     await _persistTransfer(p, [myTeam, to]);
     ensureLineup();
     await _saveTactic();
@@ -596,6 +880,7 @@ class GameState {
   Future<void> _persistTransfer(Player p, List<Team> changed) async {
     final b = gdb.db.batch();
     b.update('Players', {'team_id': p.teamId}, where: 'id = ?', whereArgs: [p.id]);
+    _stateRow(b, p);
     for (final t in changed) {
       b.update('Teams', {'budget': t.budget}, where: 'id = ?', whereArgs: [t.id]);
     }
@@ -611,7 +896,10 @@ class GameState {
   Future<void> _ageAndBeginSeason({bool forceAuto = false}) async {
     for (final p in players) {
       p.age++;
-      if (p.age <= 22 && p.ca < p.pa) {
+      final mine = p.teamId == teamId;
+      if (mine) {
+        // kullanicinin kadrosu haftalik antrenmanla gelisir/duser
+      } else if (p.age <= 22 && p.ca < p.pa) {
         p.ca = min(p.pa, p.ca + rng.nextInt(4));
       } else if (p.age >= 31) {
         p.ca = max(1, p.ca - rng.nextInt(4));
@@ -619,12 +907,18 @@ class GameState {
         p.ca = max(1, p.ca + rng.nextInt(3) - 1);
       }
       p.value = valueOf(p.ca, p.age);
-      p.wage = (p.value * 0.12).round();
+      if (!mine) p.wage = (p.value * 0.12).round(); // kullanicinin oyuncularinda sozlesmedeki maas gecerli
+      p.contract--;
+      p.morale = ((p.morale + kBaseMorale) / 2).round();
     }
+    final notes = <String>[];
+    await _offseasonRoster(notes);
     final b = gdb.db.batch();
     for (final p in players) {
-      b.update('Players', {'age': p.age, 'ca': p.ca, 'value': p.value, 'wage': p.wage},
+      b.update('Players',
+          {'age': p.age, 'ca': p.ca, 'value': p.value, 'wage': p.wage, 'team_id': p.teamId},
           where: 'id = ?', whereArgs: [p.id]);
+      _stateRow(b, p);
     }
     await b.commit(noResult: true);
     for (final p in players) {
@@ -633,7 +927,7 @@ class GameState {
       p.yellows = 0;
     }
     await gdb.db.delete('PlayerStatus');
-    news = [];
+    news = notes;
     season++;
     week = 1;
     lastResults = [];

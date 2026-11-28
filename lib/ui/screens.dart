@@ -4,6 +4,7 @@ import '../core/career.dart';
 import '../core/engine.dart';
 import '../core/game_state.dart';
 import '../core/match.dart';
+import '../core/squad.dart';
 import '../data/game_db.dart';
 import 'live_match.dart';
 import 'widgets.dart';
@@ -270,6 +271,12 @@ class _HomeScreenState extends State<HomeScreen> {
         ...g.news.map((n) => Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text(n))),
         const SizedBox(height: 16),
       ],
+      if (g.marketNews.isNotEmpty) ...[
+        Text('Transfer piyasası', style: Theme.of(context).textTheme.titleMedium),
+        const Divider(),
+        ...g.marketNews.take(5).map((n) => Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text(n))),
+        const SizedBox(height: 16),
+      ],
       Builder(builder: (context) {
         final up = g.upcoming(6);
         if (up.length <= 1) return const SizedBox.shrink();
@@ -382,8 +389,9 @@ class _HomeScreenState extends State<HomeScreen> {
     Widget row(Player p, {bool tappable = false}) => ListTile(
           dense: true,
           leading: CircleAvatar(radius: 16, child: Text(p.grp, style: const TextStyle(fontSize: 10))),
-          title: Text(p.name),
-          subtitle: Text('${p.position} • ${p.age} yaş • Kond. ${p.stamina}${_statusText(p)}'),
+          title: Text(p.id == g.captainId ? '${p.name} ©' : p.name),
+          subtitle: Text(
+              '${p.position} • ${p.age} yaş • ${moodEmoji(p.morale)} ${p.morale} • S:${p.contract}y${_statusText(p)}'),
           trailing: Text('${p.ca}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           onTap: tappable ? () => _pickStarter(p) : null,
         );
@@ -586,6 +594,110 @@ class _HomeScreenState extends State<HomeScreen> {
         ]),
       );
 
+  // ---- Kadro gelisimi (Faz 3) ----
+  Future<void> _pickCaptain() async {
+    final sq = g.squad(g.teamId)..sort((a, b) => leadershipScore(b).compareTo(leadershipScore(a)));
+    final picked = await showModalBottomSheet<Player>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(physics: const AlwaysScrollableScrollPhysics(), shrinkWrap: true, children: [
+          const ListTile(title: Text('Kaptan seç'), subtitle: Text('Tecrübeli ve vizyonlu oyuncular üstte')),
+          for (final p in sq.take(12))
+            ListTile(
+              dense: true,
+              title: Text(p.name),
+              subtitle: Text('${p.position} • ${p.age} yaş • Vizyon ${p.vision}'),
+              trailing: p.id == g.captainId ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.of(ctx).pop(p),
+            ),
+        ]),
+      ),
+    );
+    if (picked == null) return;
+    await g.setCaptain(picked);
+    if (mounted) setState(() {});
+  }
+
+  Widget _developmentSection() {
+    final cap = g.captain;
+    final expiring = g.squad(g.teamId).where((p) => p.contract <= 1).toList()..sort((a, b) => b.ca.compareTo(a.ca));
+    final th = Theme.of(context).textTheme;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Antrenman odağı', style: th.titleMedium),
+      const Divider(),
+      SegmentedButton<Training>(
+        segments: [for (final t in Training.values) ButtonSegment(value: t, label: Text(t.label))],
+        selected: {g.training},
+        onSelectionChanged: (v) async {
+          await g.setTraining(v.first);
+          if (mounted) setState(() {});
+        },
+      ),
+      Padding(padding: const EdgeInsets.only(top: 4), child: Text(g.training.desc, style: th.bodySmall)),
+      const SizedBox(height: 12),
+      Text('Kaptan', style: th.titleMedium),
+      const Divider(),
+      ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.shield),
+        title: Text(cap?.name ?? '-'),
+        subtitle: const Text('Galibiyette morali artırır, mağlubiyette düşüşü azaltır'),
+        trailing: TextButton(onPressed: _pickCaptain, child: const Text('Değiştir')),
+      ),
+      if (g.bids.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text('Gelen transfer teklifleri', style: th.titleMedium),
+        const Divider(),
+        for (final b in g.bids)
+          Card(
+            child: ListTile(
+              title: Text('${b.team.name} → ${b.player.name}'),
+              subtitle: Text('Teklif ${money(b.price)} (değer ${money(b.player.value)})'),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                TextButton(
+                  onPressed: () async {
+                    g.rejectBid(b);
+                    if (mounted) setState(() {});
+                  },
+                  child: const Text('Reddet'),
+                ),
+                FilledButton.tonal(
+                  onPressed: () async {
+                    final err = await g.acceptBid(b);
+                    if (!mounted) return;
+                    setState(() {});
+                    snack(context, err ?? '${b.player.name} satıldı');
+                  },
+                  child: const Text('Kabul'),
+                ),
+              ]),
+            ),
+          ),
+      ],
+      const SizedBox(height: 8),
+      Text('Sözleşmesi sezon sonunda bitenler', style: th.titleMedium),
+      const Divider(),
+      if (expiring.isEmpty) const Text('Sözleşmesi bitecek oyuncu yok.'),
+      for (final p in expiring)
+        ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: Text('${p.name} (${p.ca}) ${moodEmoji(p.morale)}'),
+          subtitle: Text('${p.age} yaş • maaş ${money(p.wage)} • imza parası ${money(signingFee(p.wage))}'),
+          trailing: FilledButton.tonal(
+            onPressed: () async {
+              final err = await g.renewContract(p);
+              if (!mounted) return;
+              setState(() {});
+              snack(context, err ?? '${p.name} sözleşmesi yenilendi');
+            },
+            child: const Text('Yenile'),
+          ),
+        ),
+    ]);
+  }
+
   Widget _careerList() {
     if (g.careerLog.isEmpty) return const Text('Henüz tamamlanmış sezon yok.');
     return Column(children: [
@@ -604,6 +716,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final squad = g.squad(g.teamId)..sort((a, b) => b.value.compareTo(a.value));
     return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
       _boardCard(),
+      const SizedBox(height: 8),
+      _developmentSection(),
       const SizedBox(height: 8),
       Text('Kariyer geçmişi', style: Theme.of(context).textTheme.titleMedium),
       const Divider(),

@@ -151,7 +151,7 @@ Rating _rating(List<Player> xi, Formation f, Mentality m, Pressing pr, double Fu
 /// Lig ortalamasina normalize etmek icin: 4-4-2, dengeli, normal baski, yorgunluksuz puan.
 Rating baselineRating(List<Player> squad) {
   final f = kFormations.first;
-  return _rating(autoXI(squad, f), f, Mentality.balanced, Pressing.normal, (p) => p.ca.toDouble());
+  return _rating(autoXI(squad, f), f, Mentality.balanced, Pressing.normal, (p) => p.effCa);
 }
 
 // ---------------- Canli mac ----------------
@@ -236,7 +236,7 @@ class MatchSession {
         kFatigue *
         s.mentality.tiring *
         s.pressing.tiring;
-    return p.ca * (1 - t);
+    return p.effCa * (1 - t);
   }
 
   Rating _rateSide(MatchSide s) => _rating(s.xi, s.formation, s.mentality, s.pressing, (p) => _eff(p, s));
