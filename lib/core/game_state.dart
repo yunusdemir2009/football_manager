@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:sqflite/sqflite.dart';
 
 import '../data/game_db.dart';
+import 'career.dart';
 import 'engine.dart';
 import 'match.dart';
 
@@ -13,8 +14,8 @@ const Map<String, int> kMinByGroup = {'GK': 2, 'DEF': 5, 'MID': 5, 'FWD': 3};
 /// Oyun durumu: yonetilen lig bellekte tutulur, degisiklikler SQLite'a yazilir.
 class GameState {
   final GameDb gdb;
-  final int teamId; // yonetilen takim
-  final int leagueId;
+  int teamId; // yonetilen takim (teklif kabul edilince degisir)
+  int leagueId;
   int week;
   int season;
   final Random rng = Random();
@@ -24,6 +25,18 @@ class GameState {
   List<Fixture> fixtures = [];
   List<String> lastResults = [];
   List<String> news = []; // kullanici takimi icin haber kutusu
+
+  // Kariyer (Faz 2)
+  double satisfaction = kStartSatisfaction; // yonetim memnuniyeti 0-100
+  double rep = 50; // menajer itibari 0-100
+  int target = 0; // sezon basi hedeflenen bitis sirasi
+  int startBudget = 0;
+  bool sacked = false; // gorevden alindi: teklif secmek zorunlu
+  bool closed = false; // sezon degerlendirmesi yapildi
+  List<Club> clubs = [];
+  Map<int, double> prestige = {};
+  List<Offer> offers = [];
+  List<Map<String, Object?>> careerLog = [];
 
   // Taktik
   Formation formation = kFormations.first;
@@ -42,6 +55,9 @@ class GameState {
     await gdb.reset();
     final s = GameState._(gdb, teamId, leagueId, 1, 1);
     await s._loadTeamsAndPlayers();
+    await s._loadClubs();
+    s.rep = s.prestige[teamId] ?? 50;
+    s._setupSeasonGoals();
     await s._generateFixtures();
     s.ensureLineup(forceAuto: true);
     await s._saveMeta();
@@ -54,6 +70,14 @@ class GameState {
     if (m == null) return null;
     final s = GameState._(gdb, m['team_id'] as int, m['league_id'] as int, m['week'] as int, m['season'] as int);
     await s._loadTeamsAndPlayers();
+    await s._loadClubs();
+    s.satisfaction = (m['sat'] as num?)?.toDouble() ?? kStartSatisfaction;
+    s.rep = (m['rep'] as num?)?.toDouble() ?? (s.prestige[s.teamId] ?? 50);
+    s.target = (m['target'] as int?) ?? 0;
+    s.startBudget = (m['start_budget'] as int?) ?? 0;
+    s.sacked = ((m['sacked'] as int?) ?? 0) == 1;
+    s.closed = ((m['closed'] as int?) ?? 0) == 1;
+    if (s.target == 0) s._setupSeasonGoals(); // eski kayit
     s.fixtures = (await gdb.fixtures())
         .map((r) => Fixture(r['id'] as int, r['week'] as int, r['home'] as int, r['away'] as int,
             r['hg'] as int?, r['ag'] as int?))
@@ -69,7 +93,32 @@ class GameState {
       s.xiIds = raw.isEmpty ? [] : raw.split(',').map(int.parse).toList();
     }
     s.ensureLineup();
+    s.careerLog = await gdb.career();
+    final clubById = {for (final c in s.clubs) c.id: c};
+    s.offers = [
+      for (final r in await gdb.offers())
+        if (clubById[r['team_id'] as int] != null)
+          Offer(clubById[r['team_id'] as int]!, s.prestige[r['team_id'] as int] ?? 0, (r['reason'] as String?) ?? ''),
+    ];
+    if (s.seasonOver && !s.closed && !s.sacked) await s._closeSeason();
     return s;
+  }
+
+  Future<void> _loadClubs() async {
+    clubs = (await gdb.allClubs())
+        .map((r) => Club(r['id'] as int, r['name'] as String, r['league_id'] as int, r['country'] as String,
+            r['lname'] as String, r['strength'] as int, r['budget'] as int))
+        .toList();
+    prestige = clubPrestige(clubs);
+  }
+
+  /// Sezon basi: guce gore beklenen sira ve yonetim hedefi.
+  void _setupSeasonGoals() {
+    final st = {for (final t in teams) t.id: teamStrength(squad(t.id))};
+    target = targetPosition(expectedRank(st, teamId), teams.length);
+    startBudget = myTeam.budget;
+    sacked = false;
+    closed = false;
   }
 
   Future<void> _loadTeamsAndPlayers() async {
@@ -102,7 +151,19 @@ class GameState {
 
   Future<void> _saveMeta() => gdb.db.insert(
         'Save',
-        {'id': 1, 'team_id': teamId, 'league_id': leagueId, 'week': week, 'season': season},
+        {
+          'id': 1,
+          'team_id': teamId,
+          'league_id': leagueId,
+          'week': week,
+          'season': season,
+          'sat': satisfaction,
+          'rep': rep,
+          'target': target,
+          'start_budget': startBudget,
+          'sacked': sacked ? 1 : 0,
+          'closed': closed ? 1 : 0,
+        },
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
 
@@ -129,6 +190,24 @@ class GameState {
 
   List<Standing> standings() =>
       computeStandings(teams.map((t) => t.id).toList(), fixtures, {for (final t in teams) t.id: t.name});
+
+  // ---- kariyer sorgulari ----
+  String get leagueName => clubs.where((c) => c.id == teamId).map((c) => c.leagueName).firstOrNull ?? '';
+  int get myGames => fixtures.where((f) => f.home == teamId || f.away == teamId).length;
+  int get myPlayed => fixtures.where((f) => f.played && (f.home == teamId || f.away == teamId)).length;
+  int get myPos => standings().indexWhere((s) => s.teamId == teamId) + 1;
+  int get myPoints => standings().firstWhere((s) => s.teamId == teamId).points;
+  String get targetText => targetLabel(target, teams.length);
+  List<Objective> get objectives => buildObjectives(
+        pos: myPos,
+        target: target,
+        teamCount: teams.length,
+        points: myPoints,
+        played: myPlayed,
+        totalGames: myGames,
+        budget: myTeam.budget,
+        startBudget: startBudget,
+      );
 
   int squadValue(int tid) => squad(tid).fold<int>(0, (a, p) => a + p.value);
   int squadWages(int tid) => squad(tid).fold<int>(0, (a, p) => a + p.wage);
@@ -288,6 +367,7 @@ class GameState {
     myTeam.budget += net;
     batch.update('Teams', {'budget': myTeam.budget}, where: 'id = ?', whereArgs: [teamId]);
     _applyIncidents(batch);
+    final sackNow = _updateBoard(mine);
     week++;
     live = null;
     _pending.clear();
@@ -296,6 +376,93 @@ class GameState {
     ensureLineup();
     await _saveTactic();
     await _saveMeta();
+    if (sackNow) {
+      await _dismiss('Görevden alındı');
+    } else if (seasonOver && !closed) {
+      await _closeSeason();
+    }
+  }
+
+  // ---- kariyer: memnuniyet, degerlendirme, teklifler ----
+  /// Haftalik memnuniyeti gunceller; gorevden alinma gerekiyorsa true doner.
+  bool _updateBoard(Fixture? mine) {
+    if (mine == null || !mine.played) return false;
+    final isHome = mine.home == teamId;
+    final my = isHome ? mine.hg! : mine.ag!;
+    final opp = isHome ? mine.ag! : mine.hg!;
+    final res = my > opp ? 1 : (my == opp ? 0 : -1);
+    satisfaction = (satisfaction +
+            satisfactionDelta(
+                result: res, pos: myPos, target: target, played: myPlayed, totalGames: myGames))
+        .clamp(0.0, 100.0)
+        .toDouble();
+    return shouldSack(satisfaction: satisfaction, played: myPlayed, totalGames: myGames);
+  }
+
+  Future<void> _logCareer(String note) async {
+    await gdb.db.insert('Career', {
+      'season': season,
+      'team_name': myTeam.name,
+      'league_name': leagueName,
+      'pos': myPos,
+      'target': target,
+      'sat': satisfaction,
+      'note': note,
+    });
+    careerLog = await gdb.career();
+  }
+
+  Future<void> _makeOffers() async {
+    await _loadClubs();
+    offers = generateOffers(
+        clubs: clubs, prestige: prestige, currentId: teamId, rep: rep, sacked: sacked, rng: rng);
+    final b = gdb.db.batch();
+    b.delete('Offers');
+    for (final o in offers) {
+      b.insert('Offers', {'team_id': o.club.id, 'reason': o.reason});
+    }
+    await b.commit(noResult: true);
+  }
+
+  Future<void> _dismiss(String note) async {
+    sacked = true;
+    rep = (rep - 5).clamp(0.0, 100.0).toDouble();
+    await _logCareer(note);
+    await _makeOffers();
+    await _saveMeta();
+  }
+
+  /// Sezon sonu: hedef degerlendirmesi, itibar, kariyer kaydi, teklifler.
+  Future<void> _closeSeason() async {
+    closed = true;
+    final pos = myPos;
+    satisfaction = (satisfaction +
+            seasonEndDelta(pos: pos, target: target, budget: myTeam.budget, startBudget: startBudget))
+        .clamp(0.0, 100.0)
+        .toDouble();
+    rep = reputationAfterSeason(rep, pos, target);
+    if (sackedAtSeasonEnd(satisfaction)) {
+      await _dismiss('Sezon sonunda görevden alındı');
+      return;
+    }
+    await _logCareer(pos <= target ? 'Hedef tutturuldu' : 'Hedef kaçırıldı');
+    if (pos <= target && satisfaction >= 55) {
+      await _makeOffers();
+    } else {
+      offers = [];
+      await gdb.db.delete('Offers');
+    }
+    await _saveMeta();
+  }
+
+  /// Teklif edilen kulubu kabul et: yeni takimin (gerekirse yeni ligin) yeni sezonu baslar.
+  Future<void> acceptOffer(Offer o) async {
+    teamId = o.club.id;
+    leagueId = o.club.leagueId;
+    await _loadTeamsAndPlayers();
+    await _loadClubs();
+    satisfaction = kStartSatisfaction;
+    await _ageAndBeginSeason(forceAuto: true);
   }
 
   /// Sakatlik/ceza/sari kart olaylarini oyunculara isler (haftalik azaltma + yeni olaylar).
@@ -437,6 +604,11 @@ class GameState {
 
   // ---- yeni sezon ----
   Future<void> newSeason() async {
+    satisfaction = (satisfaction + kStartSatisfaction) / 2; // yeni sezonda kismen yenilenir
+    await _ageAndBeginSeason();
+  }
+
+  Future<void> _ageAndBeginSeason({bool forceAuto = false}) async {
     for (final p in players) {
       p.age++;
       if (p.age <= 22 && p.ca < p.pa) {
@@ -465,8 +637,11 @@ class GameState {
     season++;
     week = 1;
     lastResults = [];
+    offers = [];
+    await gdb.db.delete('Offers');
     await _generateFixtures();
-    ensureLineup();
+    _setupSeasonGoals();
+    ensureLineup(forceAuto: forceAuto);
     await _saveMeta();
     await _saveTactic();
   }

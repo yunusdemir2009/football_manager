@@ -41,6 +41,23 @@ class GameDb {
       // Eski kayitlarda 'press' sutunu yok; varsa hata verir, yok sayilir.
       await db.execute('ALTER TABLE Lineup ADD COLUMN press INTEGER DEFAULT 1');
     } catch (_) {}
+    // Faz 2 (kariyer): eski kayitlarda sutunlar yok; varsa hata verir, yok sayilir.
+    for (final col in [
+      'sat REAL',
+      'rep REAL',
+      'target INTEGER',
+      'start_budget INTEGER',
+      'sacked INTEGER DEFAULT 0',
+      'closed INTEGER DEFAULT 0',
+    ]) {
+      try {
+        await db.execute('ALTER TABLE Save ADD COLUMN $col');
+      } catch (_) {}
+    }
+    await db.execute('CREATE TABLE IF NOT EXISTS Offers(team_id INTEGER PRIMARY KEY, reason TEXT)');
+    await db.execute('CREATE TABLE IF NOT EXISTS Career('
+        'id INTEGER PRIMARY KEY AUTOINCREMENT, season INTEGER, team_name TEXT, league_name TEXT, '
+        'pos INTEGER, target INTEGER, sat REAL, note TEXT)');
     await db.execute('CREATE TABLE IF NOT EXISTS Fixtures('
         'id INTEGER PRIMARY KEY AUTOINCREMENT, week INTEGER, home INTEGER, away INTEGER, hg INTEGER, ag INTEGER)');
   }
@@ -56,6 +73,14 @@ class GameDb {
   Future<List<Map<String, Object?>>> leagues() =>
       db.rawQuery('SELECT l.id, l.country, l.name, l.strength, COUNT(t.id) AS teams '
           'FROM Leagues l LEFT JOIN Teams t ON t.league_id = l.id GROUP BY l.id ORDER BY l.strength DESC, l.name');
+
+  Future<List<Map<String, Object?>>> allClubs() => db.rawQuery(
+      'SELECT t.id, t.name, t.league_id, t.budget, l.country, l.name AS lname, l.strength '
+      'FROM Teams t JOIN Leagues l ON l.id = t.league_id');
+
+  Future<List<Map<String, Object?>>> offers() => db.query('Offers');
+
+  Future<List<Map<String, Object?>>> career() => db.query('Career', orderBy: 'id');
 
   Future<List<Map<String, Object?>>> teamsOf(int leagueId) =>
       db.query('Teams', where: 'league_id = ?', whereArgs: [leagueId], orderBy: 'budget DESC');

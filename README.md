@@ -24,5 +24,12 @@ python tools/build_game_db.py --src Small_Database.db --out assets/game.db
 - Canlı maç: dakika dakika, devre arasında durur; mentalite ve oyuncu değişikliği (5 hak, aynı mevki). Kondisyon düşük oyuncular 50. dakikadan sonra yorulur.
 - Takım isimleri `tools/teams_real.csv` (lig başına güç sırasıyla); değiştirip `build_game_db.py`'yi yeniden çalıştırın.
 
+## Kariyer (Faz 2)
+- Sezon başında takım gücüne göre yönetim hedefi (bitiş sırası, puan, bütçe); yönetim memnuniyeti 0-100 haftalık güncellenir.
+- Memnuniyet 15'in altına düşerse (en erken 8. maçtan sonra) ya da sezon sonunda 20'nin altındaysa görevden alınma; daha küçük kulüplerden teklif gelir.
+- Hedef tutturulursa (memnuniyet ≥ 55) daha büyük kulüplerden teklif gelir. Teklifler farklı ligden de olabilir.
+- Oyunun oluşturduğu ek tablolar (asset DB'de yok): `Save` (sat, rep, target, start_budget, sacked, closed sütunları), `Offers(team_id, reason)`, `Career(season, team_name, league_name, pos, target, sat, note)`.
+- Kod: `lib/core/career.dart` (saf Dart), testler: `test/career_test.dart`.
+
 ## Durum
 Bkz. proje özeti. UEFA kupaları henüz simüle edilmiyor (veride `Competitions` tablosu var).

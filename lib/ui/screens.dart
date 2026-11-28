@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/career.dart';
 import '../core/engine.dart';
 import '../core/game_state.dart';
 import '../core/match.dart';
@@ -151,7 +152,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final pages = [_matchTab(), _tableTab(), _tacticTab(), _transferTab(), _financeTab()];
+    if (g.sacked) return _dismissedScreen();
+    final pages = [_matchTab(), _tableTab(), _tacticTab(), _transferTab(), _clubTab()];
     return Scaffold(
       appBar: AppBar(
         title: Text('${g.myTeam.name} • Sezon ${g.season}'),
@@ -166,7 +168,7 @@ class _HomeScreenState extends State<HomeScreen> {
           NavigationDestination(icon: Icon(Icons.leaderboard), label: 'Tablo'),
           NavigationDestination(icon: Icon(Icons.dashboard_customize), label: 'Taktik'),
           NavigationDestination(icon: Icon(Icons.swap_horiz), label: 'Transfer'),
-          NavigationDestination(icon: Icon(Icons.account_balance_wallet), label: 'Finans'),
+          NavigationDestination(icon: Icon(Icons.business), label: 'Kulüp'),
         ],
       ),
     );
@@ -188,25 +190,39 @@ class _HomeScreenState extends State<HomeScreen> {
     if (g.seasonOver) {
       final st = g.standings();
       final champ = g.teamName(st.first.teamId);
-      final pos = st.indexWhere((s) => s.teamId == g.teamId) + 1;
-      return Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.emoji_events, size: 64),
-          Text('Sezon bitti', style: Theme.of(context).textTheme.headlineSmall),
+      final pos = g.myPos;
+      final ok = pos <= g.target;
+      return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
+        const Center(child: Icon(Icons.emoji_events, size: 64)),
+        Center(child: Text('Sezon bitti', style: Theme.of(context).textTheme.headlineSmall)),
+        const SizedBox(height: 8),
+        Center(child: Text('Şampiyon: $champ')),
+        Center(child: Text('Sizin sıranız: $pos.  •  Hedef: ${g.targetText} (${g.target}.)')),
+        const SizedBox(height: 4),
+        Center(
+          child: Text(ok ? '✅ Yönetim hedefe ulaşıldığı için memnun.' : '❌ Hedef kaçırıldı.',
+              style: const TextStyle(fontWeight: FontWeight.bold)),
+        ),
+        const SizedBox(height: 12),
+        _boardCard(),
+        const SizedBox(height: 12),
+        if (g.offers.isNotEmpty) ...[
+          Text('Gelen teklifler', style: Theme.of(context).textTheme.titleMedium),
+          const Divider(),
+          _offersList(),
           const SizedBox(height: 8),
-          Text('Şampiyon: $champ'),
-          Text('Sizin sıranız: $pos.'),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: busy ? null : () => _run(g.newSeason),
-            child: const Text('Yeni Sezon'),
-          ),
-        ]),
-      );
+        ],
+        FilledButton(
+          onPressed: busy ? null : () => _run(g.newSeason),
+          child: Text('${g.myTeam.name} ile yeni sezon'),
+        ),
+      ]);
     }
     final next = g.myFixture(g.week);
     return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
       Text('Hafta ${g.week} / ${g.totalWeeks}', style: Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height: 8),
+      _boardCard(compact: true),
       const SizedBox(height: 8),
       if (next == null)
         const Text('Bu hafta maçınız yok (bay).')
@@ -480,10 +496,121 @@ class _HomeScreenState extends State<HomeScreen> {
     ]);
   }
 
-  // ---- Finans ----
-  Widget _financeTab() {
+  // ---- Yonetim (Faz 2) ----
+  Widget _boardCard({bool compact = false}) {
+    final s = g.satisfaction;
+    final color = s >= 60 ? Colors.green : (s >= 35 ? Colors.orange : Colors.red);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Icon(Icons.groups, size: 18),
+            const SizedBox(width: 6),
+            Text('Yönetim: ${satisfactionLabel(s)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+            const Spacer(),
+            Text('${s.round()}/100'),
+          ]),
+          const SizedBox(height: 6),
+          LinearProgressIndicator(value: s / 100, color: color, minHeight: 8),
+          const SizedBox(height: 6),
+          Text('Hedef: ${g.targetText} (${g.target}. veya daha iyi) • şu an ${g.myPos}. sıra'),
+          if (!compact) ...[
+            const SizedBox(height: 10),
+            for (final o in g.objectives) _objectiveTile(o),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  Widget _objectiveTile(Objective o) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(o.done ? Icons.check_circle : Icons.radio_button_unchecked,
+                size: 16, color: o.done ? Colors.green : null),
+            const SizedBox(width: 6),
+            Expanded(child: Text(o.title)),
+          ]),
+          const SizedBox(height: 3),
+          LinearProgressIndicator(value: o.progress, minHeight: 5),
+          Text(o.detail, style: Theme.of(context).textTheme.bodySmall),
+        ]),
+      );
+
+  Widget _offersList() => Column(children: [
+        for (final o in g.offers)
+          Card(
+            child: ListTile(
+              leading: TeamBadge(name: o.club.name, size: 36),
+              title: Text(o.club.name),
+              subtitle: Text('${o.club.country} – ${o.club.leagueName}\n${o.reason} • itibar ${o.prestige.round()}'),
+              isThreeLine: true,
+              trailing: FilledButton.tonal(
+                onPressed: busy ? null : () => _confirmOffer(o),
+                child: const Text('Kabul'),
+              ),
+            ),
+          ),
+      ]);
+
+  Future<void> _confirmOffer(Offer o) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${o.club.name} teklifi'),
+        content: Text('${o.club.country} – ${o.club.leagueName}\nYeni kulüple yeni sezon başlar; mevcut kadronuzdan ayrılırsınız.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Vazgeç')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Kabul et')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _run(() => g.acceptOffer(o));
+    if (mounted) setState(() => tab = 0);
+  }
+
+  Widget _dismissedScreen() => Scaffold(
+        appBar: AppBar(title: Text('${g.myTeam.name} • Sezon ${g.season}')),
+        body: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
+          const Center(child: Icon(Icons.assignment_late, size: 64)),
+          Center(child: Text('Görevden alındınız', style: Theme.of(context).textTheme.headlineSmall)),
+          const SizedBox(height: 8),
+          Text('Yönetim sonuçlardan memnun değil. ${g.myPos}. sıradasınız, hedef ${g.targetText} (${g.target}.) idi.'),
+          const SizedBox(height: 16),
+          Text('Gelen teklifler', style: Theme.of(context).textTheme.titleMedium),
+          const Divider(),
+          _offersList(),
+        ]),
+      );
+
+  Widget _careerList() {
+    if (g.careerLog.isEmpty) return const Text('Henüz tamamlanmış sezon yok.');
+    return Column(children: [
+      for (final r in g.careerLog.reversed)
+        ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: Text('Sezon ${r['season']} • ${r['team_name']}'),
+          subtitle: Text('${r['league_name']} • ${r['pos']}. sıra (hedef ${r['target']}.) • ${r['note']}'),
+        ),
+    ]);
+  }
+
+  // ---- Kulup: yonetim + finans ----
+  Widget _clubTab() {
     final squad = g.squad(g.teamId)..sort((a, b) => b.value.compareTo(a.value));
     return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
+      _boardCard(),
+      const SizedBox(height: 8),
+      Text('Kariyer geçmişi', style: Theme.of(context).textTheme.titleMedium),
+      const Divider(),
+      _careerList(),
+      const SizedBox(height: 12),
+      Text('Finans', style: Theme.of(context).textTheme.titleMedium),
+      const Divider(),
       Card(
         child: ListTile(title: const Text('Bütçe'), trailing: Text(money(g.myTeam.budget))),
       ),

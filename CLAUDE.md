@@ -24,7 +24,8 @@ BASE 1.34, HOME 1.12, AWAY 0.90, SPREAD 5.0, FATIGUE 0.12; olay sabitleri: kConv
 - `flutter pub get`, `flutter analyze` (0 hata/0 uyarı) ve `flutter test` (motor testleri dahil) başarıyla geçmektedir.
 - Uygulama Android emülatöründe derlendi ve çalıştırıldı; canlı maç, kart/sakatlık/şut anlatımı, haberler, tablo ve form görünümü test edilip doğrulandı.
 - Yol haritası: Faz 2 Kariyer ve hedefler (yönetim hedefleri, memnuniyet, görevden alınma, teklifler); Faz 3 Kadro gelişimi (antrenman, form/moral, sözleşmeler, AI transferleri, gençlik); Faz 4 UEFA kupaları (CL/EL/ECL, kalifikasyon); ayrıca canlı maçta diziliş değişikliği, ikon/ses.
-- Yok: yukarıdaki fazlar, UEFA'nın kalan ligleri (32 lig var), kalıcı Android kimliği (`com.example.football_manager`).
+- Faz 2 (Kariyer) yazıldı, **henüz derlenmedi/test edilmedi** (Claude ortamında Flutter yok): `lib/core/career.dart` (hedef, memnuniyet, itibar, teklifler; saf Dart), `game_state.dart` (haftalık memnuniyet, görevden alınma, sezon sonu değerlendirme, `acceptOffer`), `game_db.dart` (Save sütunları, `Offers`, `Career`), `screens.dart` (Maç sekmesinde yönetim kartı, "Kulüp" sekmesi = yönetim+hedefler+kariyer+finans, sezon sonu/görevden alınma ekranı), `test/career_test.dart`. Memnuniyet sabitleri Python simülasyonuyla dengelendi (hedefteki takım için görevden alınma %1-3).
+- Yok: Faz 3 ve 4, UEFA'nın kalan ligleri (32 lig var), kalıcı Android kimliği (`com.example.football_manager`).
 
 ## Çalışma kuralları
 - Küçük, doğrulanabilir adımlarla ilerle; her adımdan sonra `flutter analyze` ve `flutter test` çalıştır.
