@@ -40,5 +40,10 @@ python tools/build_game_db.py --src Small_Database.db --out assets/game.db
 - Ek tablo: `PlayerState(player_id, morale, contract)`; `Save` sütunları `captain`, `training`. Yeni oyuncular `Players` tablosuna eklenir (isimler mevcut havuzdan türetilir).
 - Kod: `lib/core/squad.dart` (saf Dart), testler: `test/squad_test.dart`.
 
+## Ana sayfa, kayıt ve haberler
+- Ana sayfa: sıradaki maç, sıra/bütçe/yönetim özeti, oyna/hızlı simüle ve tüm menüler (Maç, Tablo, Taktik, Haberler, Transfer, Kulüp, Kayıt/Ana Menü, Ses).
+- 5 kayıt slotu (`game.db`, `game_slot_2..5.db`); oyun otomatik kaydedilir.
+- Haberler: kalıcı gelen kutusu (`News` tablosu); okunmamışlar ✉ simgesi ve sarı yazıyla görünür, hafta geçerken yeni haber varsa kısa bir tık sesi çalar (Ses: Açık/Kapalı). Türler: kulüp, teklif, piyasa, medya, kupa.
+
 ## Durum
 Bkz. proje özeti. UEFA kupaları henüz simüle edilmiyor (veride `Competitions` tablosu var).

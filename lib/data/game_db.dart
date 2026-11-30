@@ -97,6 +97,7 @@ class GameDb {
       'facility_level INTEGER DEFAULT 1',
       'cup_round INTEGER DEFAULT 0',
       'cup_won INTEGER DEFAULT 0',
+      'sound INTEGER DEFAULT 1',
     ]) {
       try {
         await db.execute('ALTER TABLE Save ADD COLUMN $col');
@@ -106,6 +107,9 @@ class GameDb {
         'player_id INTEGER PRIMARY KEY, morale INTEGER, contract INTEGER, '
         'goals INTEGER DEFAULT 0, assists INTEGER DEFAULT 0, apps INTEGER DEFAULT 0, '
         'is_loan INTEGER DEFAULT 0, parent_team INTEGER DEFAULT 0)');
+    await db.execute('CREATE TABLE IF NOT EXISTS News('
+        'id INTEGER PRIMARY KEY AUTOINCREMENT, season INTEGER, week INTEGER, kind INTEGER, text TEXT, '
+        'read INTEGER DEFAULT 0)');
     await db.execute('CREATE TABLE IF NOT EXISTS Offers(team_id INTEGER PRIMARY KEY, reason TEXT)');
     await db.execute('CREATE TABLE IF NOT EXISTS Career('
         'id INTEGER PRIMARY KEY AUTOINCREMENT, season INTEGER, team_name TEXT, league_name TEXT, '
@@ -131,6 +135,9 @@ class GameDb {
       'FROM Teams t JOIN Leagues l ON l.id = t.league_id');
 
   Future<List<Map<String, Object?>>> playerStates() => db.query('PlayerState');
+
+  Future<List<Map<String, Object?>>> inbox({int limit = 150}) =>
+      db.query('News', orderBy: 'id DESC', limit: limit);
 
   Future<List<Map<String, Object?>>> offers() => db.query('Offers');
 

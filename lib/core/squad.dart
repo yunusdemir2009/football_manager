@@ -33,6 +33,7 @@ int weeklyGrowth(
   required String grp,
   required Training focus,
   required int morale,
+  double boost = 1.0, // tesis seviyesi carpani
 }) {
   // Dusus: yasli oyuncular yavas yavas kaybeder
   if (age >= 30) {
@@ -54,6 +55,7 @@ int weeklyGrowth(
       p *= age <= 21 ? 1.8 : 0.8;
       break;
   }
+  p *= boost;
   if (morale >= 80) p *= 1.15;
   if (morale <= 40) p *= 0.8;
   return rng.nextDouble() < p ? 1 : 0;
@@ -179,7 +181,7 @@ class NewPlayer {
 
 /// Genclik oyuncusu uretir. Isim ve ozellik sablonlari mevcut oyuncu havuzundan gelir (veritabani odakli);
 /// eksik mevkilere oncelik verilir.
-List<NewPlayer> generateYouth(Random rng, List<Player> pool, List<Player> squad, int count) {
+List<NewPlayer> generateYouth(Random rng, List<Player> pool, List<Player> squad, int count, {int bonus = 0}) {
   if (pool.isEmpty || count <= 0) return [];
   final out = <NewPlayer>[];
   final counts = {for (final g in kIdealByGroup.keys) g: squad.where((p) => p.grp == g).length};
@@ -204,8 +206,8 @@ List<NewPlayer> generateYouth(Random rng, List<Player> pool, List<Player> squad,
     final last = b.name.split(' ').last;
     final name = first == last ? a.name : '$first $last';
     final age = 16 + rng.nextInt(3);
-    final ca = 22 + rng.nextInt(17); // 22-38
-    final pa = max(ca + 10, 50 + rng.nextInt(36)).clamp(1, 85).toInt(); // 50-85
+    final ca = 22 + rng.nextInt(17) + bonus * 2; // 22-38 (+ tesis bonusu)
+    final pa = max(ca + 10, 50 + rng.nextInt(36) + bonus * 2).clamp(1, 90).toInt(); // 50-85 (+ tesis bonusu)
     int attr(int v) => max(1, min(20, (v * (0.6 + rng.nextDouble() * 0.3)).round()));
     final value = valueOf(ca, age);
     out.add(NewPlayer(name, age, t.position, grp, attr(t.finishing), attr(t.passing), attr(t.tackling),

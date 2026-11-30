@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:sqflite/sqflite.dart';
@@ -6,6 +7,7 @@ import '../data/game_db.dart';
 import 'career.dart';
 import 'engine.dart';
 import 'match.dart';
+import 'news.dart';
 import 'squad.dart';
 
 const int kMinSquad = 18;
@@ -25,7 +27,9 @@ class GameState {
   List<Player> players = [];
   List<Fixture> fixtures = [];
   List<String> lastResults = [];
-  List<String> news = []; // kullanici takimi icin haber kutusu
+  List<String> news = []; // bu haftanin kullanici haberleri (Maç sekmesi)
+  List<NewsItem> inbox = []; // kalici haber kutusu (en yeni basta)
+  bool soundOn = true; // gun gecerken yeni haber uyarisi
 
   // Kariyer (Faz 2)
   double satisfaction = kStartSatisfaction; // yonetim memnuniyeti 0-100
@@ -97,7 +101,16 @@ class GameState {
     s.captainId = (m['captain'] as int?) ?? 0;
     s.stadiumLevel = (m['stadium_level'] as int?) ?? 1;
     s.facilityLevel = (m['facility_level'] as int?) ?? 1;
-    s.cupRound = (m['cup_round'] as int?) ?? 1;
+    final cr = (m['cup_round'] as int?) ?? 1;
+    s.cupEliminated = cr < 0; // elenme: cup_round negatif saklanir
+    s.cupRound = cr.abs().clamp(1, 4).toInt();
+    s.soundOn = ((m['sound'] as int?) ?? 1) == 1;
+    s.inbox = [
+      for (final r in await gdb.inbox())
+        NewsItem(r['id'] as int, (r['season'] as int?) ?? 1, (r['week'] as int?) ?? 1,
+            NewsKind.values[((r['kind'] as int?) ?? 0).clamp(0, NewsKind.values.length - 1).toInt()],
+            (r['text'] as String?) ?? '', ((r['read'] as int?) ?? 0) == 1),
+    ];
     s.totalTrophiesWon = (m['cup_won'] as int?) ?? 0;
     s.fixtures = (await gdb.fixtures())
         .map((r) => Fixture(r['id'] as int, r['week'] as int, r['home'] as int, r['away'] as int,
@@ -203,7 +216,8 @@ class GameState {
           'training': training.index,
           'stadium_level': stadiumLevel,
           'facility_level': facilityLevel,
-          'cup_round': cupRound,
+          'cup_round': cupEliminated ? -cupRound : cupRound,
+          'sound': soundOn ? 1 : 0,
           'cup_won': totalTrophiesWon,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
@@ -474,12 +488,11 @@ class GameState {
 
     // Oynayan oyuncularin mac sayisini artir
     for (final s in _sessions) {
-      for (final p in s.home.xi) {
+      for (final p in [...s.home.xi, ...s.away.xi]) {
         p.appearances++;
-        _stateRow(batch, p);
       }
-      for (final p in s.away.xi) {
-        p.appearances++;
+      // Gol/asist yapanlar yedekten girse de kaydedilsin
+      for (final p in [...s.home.xi, ...s.home.bench, ...s.away.xi, ...s.away.bench]) {
         _stateRow(batch, p);
       }
     }
@@ -487,6 +500,7 @@ class GameState {
     final sackNow = _updateBoard(mine);
     _weeklyDevelopment(batch, mine);
     _weeklyMarket(batch);
+    _weeklyMedia();
     week++;
     live = null;
     _pending.clear();
@@ -503,6 +517,62 @@ class GameState {
   }
 
   // ---- kadro gelisimi (Faz 3) ----
+  // ---- haber kutusu ----
+  int get unreadCount => inbox.where((n) => !n.read).length;
+
+  /// Haberi hem bu haftanin listesine hem kalici gelen kutusuna (okunmamis) ekler.
+  void _notify(String text, {NewsKind? kind}) {
+    news.add(text);
+    final item = NewsItem(0, season, week, kind ?? kindOfText(text), text, false);
+    inbox.insert(0, item);
+    if (inbox.length > 150) inbox.removeLast();
+    unawaited(gdb.db
+        .insert('News', {'season': season, 'week': week, 'kind': item.kind.index, 'text': text, 'read': 0})
+        .then((id) => item.id = id)
+        .catchError((_) => 0));
+  }
+
+  Future<void> markAllRead() async {
+    for (final n in inbox) {
+      n.read = true;
+    }
+    await gdb.db.update('News', {'read': 1}, where: 'read = 0');
+  }
+
+  Future<void> setSound(bool on) async {
+    soundOn = on;
+    await _saveMeta();
+  }
+
+  /// Haftalik medya haberi (bazi haftalar).
+  void _weeklyMedia() {
+    final sq = squad(teamId);
+    final top14 = ([...sq]..sort((a, b) => b.ca.compareTo(a.ca))).take(14).map((p) => p.id).toSet();
+    final xi = xiIds.toSet();
+    Player? star;
+    for (final p in sq) {
+      if (p.morale < 40 && top14.contains(p.id) && !xi.contains(p.id) && p.available) {
+        star = p;
+        break;
+      }
+    }
+    final scorer = topScorers(count: 1);
+    final text = mediaStory(
+      rng,
+      team: myTeam.name,
+      pos: myPos,
+      target: target,
+      teamCount: teams.length,
+      form: formOf(teamId),
+      satisfaction: satisfaction,
+      played: myPlayed,
+      unhappyStar: star?.name,
+      topScorer: scorer.isEmpty ? null : scorer.first.name,
+      topGoals: scorer.isEmpty ? 0 : scorer.first.goalsScored,
+    );
+    if (text != null) _notify(text, kind: NewsKind.media);
+  }
+
   String _mil(int v) => '${(v / 1000000).toStringAsFixed(1)}M €';
 
   void _stateRow(Batch b, Player p) => b.insert(
@@ -534,12 +604,18 @@ class GameState {
     }
     for (final p in sq) {
       final g = weeklyGrowth(rng,
-          age: p.age, ca: p.ca, pa: p.pa, grp: p.grp, focus: training, morale: p.morale);
+          age: p.age,
+          ca: p.ca,
+          pa: p.pa,
+          grp: p.grp,
+          focus: training,
+          morale: p.morale,
+          boost: 1.0 + (facilityLevel - 1) * 0.12);
       if (g != 0) {
         p.ca = (p.ca + g).clamp(1, 99).toInt();
         p.value = valueOf(p.ca, p.age);
         batch.update('Players', {'ca': p.ca, 'value': p.value}, where: 'id = ?', whereArgs: [p.id]);
-        if (g > 0) news.add('📈 ${p.name} gelişti (güç ${p.ca}).');
+        if (g > 0) _notify('📈 ${p.name} gelişti (güç ${p.ca}).');
       }
       final before = p.morale;
       p.morale = nextMorale(
@@ -549,7 +625,7 @@ class GameState {
         star: p.available && top14.contains(p.id) && !xi.contains(p.id),
         captainInXI: capInXI,
       );
-      if (before >= 40 && p.morale < 40) news.add('😠 ${p.name} mutsuz (morali düştü).');
+      if (before >= 40 && p.morale < 40) _notify('😠 ${p.name} mutsuz (morali düştü).');
       _stateRow(batch, p);
     }
   }
@@ -589,7 +665,7 @@ class GameState {
     final bid = maybeBid(rng, squad(teamId), teams, teamId);
     if (bid != null) {
       bids = [bid];
-      news.add('💰 ${bid.team.name}, ${bid.player.name} için ${_mil(bid.price)} teklif etti (Kulüp sekmesi).');
+      _notify('💰 ${bid.team.name}, ${bid.player.name} için ${_mil(bid.price)} teklif etti (Kulüp sekmesi).');
     }
   }
 
@@ -670,7 +746,7 @@ class GameState {
       final remaining = sq.where((p) => !removeIds.contains(p.id)).toList();
       final room = kMaxSquad - remaining.length;
       final count = t.id == teamId ? min(3, room) : 2;
-      for (final np in generateYouth(rng, pool, remaining, count)) {
+      for (final np in generateYouth(rng, pool, remaining, count, bonus: t.id == teamId ? facilityLevel - 1 : 0)) {
         newRows.add((t.id, np));
       }
       if (t.id != teamId) {
@@ -778,6 +854,7 @@ class GameState {
     b.delete('Offers');
     for (final o in offers) {
       b.insert('Offers', {'team_id': o.club.id, 'reason': o.reason});
+      _notify('💼 ${o.club.name} (${o.club.leagueName}) sizi teknik direktör olarak istiyor.', kind: NewsKind.offer);
     }
     await b.commit(noResult: true);
   }
@@ -834,12 +911,12 @@ class GameState {
       if (p.injuryWeeks > 0) {
         p.injuryWeeks--;
         changed.add(p);
-        if (p.injuryWeeks == 0 && mineP(p)) news.add('✅ ${p.name} sakatlıktan döndü.');
+        if (p.injuryWeeks == 0 && mineP(p)) _notify('✅ ${p.name} sakatlıktan döndü.');
       }
       if (p.banWeeks > 0) {
         p.banWeeks--;
         changed.add(p);
-        if (p.banWeeks == 0 && mineP(p)) news.add('✅ ${p.name} cezasını tamamladı.');
+        if (p.banWeeks == 0 && mineP(p)) _notify('✅ ${p.name} cezasını tamamladı.');
       }
     }
     for (final s in _sessions) {
@@ -848,14 +925,14 @@ class GameState {
         if (p == null) return;
         p.injuryWeeks = w;
         changed.add(p);
-        if (mineP(p)) news.add('🩹 ${p.name} sakatlandı: $w hafta yok.');
+        if (mineP(p)) _notify('🩹 ${p.name} sakatlandı: $w hafta yok.');
       });
       s.bans.forEach((id, w) {
         final p = byId[id];
         if (p == null) return;
         p.banWeeks = max(p.banWeeks, w);
         changed.add(p);
-        if (mineP(p)) news.add('🟥 ${p.name} kırmızı kart gördü: $w maç cezalı.');
+        if (mineP(p)) _notify('🟥 ${p.name} kırmızı kart gördü: $w maç cezalı.');
       });
       s.yellowsGiven.forEach((id, c) {
         final p = byId[id];
@@ -865,7 +942,7 @@ class GameState {
         if (p.yellows >= 5) {
           p.yellows -= 5;
           p.banWeeks = max(p.banWeeks, 1);
-          if (mineP(p)) news.add('🟨 ${p.name} 5. sarı kartını gördü: 1 maç cezalı.');
+          if (mineP(p)) _notify('🟨 ${p.name} 5. sarı kartını gördü: 1 maç cezalı.');
         }
       });
     }
@@ -964,9 +1041,14 @@ class GameState {
   }
 
   // ---- Kupa Maçı Simülasyonu ----
+  /// Kupa turlari sezonun %25 / %50 / %75'inde oynanir.
+  int cupWeek(int round) => max(1, (totalWeeks * round / 4).round());
+  bool get canPlayCup => !cupEliminated && cupRound <= 3 && week >= cupWeek(cupRound);
+
   String? playCupMatch() {
     if (cupEliminated) return 'Bu sezon kupadan elendiniz.';
     if (cupRound > 3) return 'Kupayı zaten kazandınız!';
+    if (!canPlayCup) return 'Sıradaki kupa turu ${cupWeek(cupRound)}. haftada oynanacak.';
 
     final otherTeams = teams.where((t) => t.id != teamId).toList();
     if (otherTeams.isEmpty) return 'Rakip bulunamadı.';
@@ -988,18 +1070,18 @@ class GameState {
       if (cupRound >= 3) {
         cupRound = 4;
         totalTrophiesWon++;
-        news.insert(0, '🏆 TEBRİKLER! ${opp.name} takımını $myGoals-$oppGoals yenerek KUPAYI KAZANDINIZ! ($_mil(prize) ödül)');
+        _notify('🏆 TEBRİKLER! ${opp.name} takımını $myGoals-$oppGoals yenerek KUPAYI KAZANDINIZ! (${_mil(prize)} ödül)');
         _saveMeta();
         return '🏆 KUPA ŞAMPİYONU! Finalde ${opp.name} mağlup edildi ($myGoals-$oppGoals)! Ödül: ${_mil(prize)}';
       } else {
         cupRound++;
-        news.insert(0, '🎉 Kupa $currentRoundName: ${opp.name} takımını $myGoals-$oppGoals yenerek tur atladınız! ($_mil(prize) ödül)');
+        _notify('🎉 Kupa $currentRoundName: ${opp.name} takımını $myGoals-$oppGoals yenerek tur atladınız! (${_mil(prize)} ödül)');
         _saveMeta();
         return 'Tebrikler! ${opp.name} karşısında $myGoals-$oppGoals galip gelerek bir üst tura çıktınız! Ödül: ${_mil(prize)}';
       }
     } else {
       cupEliminated = true;
-      news.insert(0, '❌ Kupadan Elendiniz: $currentRoundName maçında ${opp.name} takımına $myGoals-$oppGoals kaybettiniz.');
+      _notify('❌ Kupadan Elendiniz: $currentRoundName maçında ${opp.name} takımına $myGoals-$oppGoals kaybettiniz.');
       _saveMeta();
       return 'Maalesef ${opp.name} takımına $myGoals-$oppGoals mağlup olarak kupadan elendiniz.';
     }
@@ -1012,24 +1094,24 @@ class GameState {
   Future<String?> upgradeStadium() async {
     if (stadiumLevel >= 5) return 'Stadyum maksimum seviyede (5/5)';
     final cost = stadiumUpgradeCost;
-    if (myTeam.budget < cost) return 'Bütçe yetersiz ($_mil(cost) gerekli)';
+    if (myTeam.budget < cost) return 'Bütçe yetersiz (${_mil(cost)} gerekli)';
     myTeam.budget -= cost;
     stadiumLevel++;
     await gdb.db.update('Teams', {'budget': myTeam.budget}, where: 'id = ?', whereArgs: [teamId]);
     await _saveMeta();
-    news.insert(0, '🏟️ Stadyum genişletildi! Kapasite artırıldı (Seviye $stadiumLevel/5).');
+    _notify('🏟️ Stadyum genişletildi! Kapasite artırıldı (Seviye $stadiumLevel/5).');
     return null;
   }
 
   Future<String?> upgradeFacility() async {
     if (facilityLevel >= 5) return 'Altyapı tesisleri maksimum seviyede (5/5)';
     final cost = facilityUpgradeCost;
-    if (myTeam.budget < cost) return 'Bütçe yetersiz ($_mil(cost) gerekli)';
+    if (myTeam.budget < cost) return 'Bütçe yetersiz (${_mil(cost)} gerekli)';
     myTeam.budget -= cost;
     facilityLevel++;
     await gdb.db.update('Teams', {'budget': myTeam.budget}, where: 'id = ?', whereArgs: [teamId]);
     await _saveMeta();
-    news.insert(0, '⭐ Altyapı ve antrenman tesisleri geliştirildi (Seviye $facilityLevel/5).');
+    _notify('⭐ Altyapı ve antrenman tesisleri geliştirildi (Seviye $facilityLevel/5).');
     return null;
   }
 
@@ -1051,7 +1133,7 @@ class GameState {
     p.contract = 1;
 
     await _persistTransfer(p, [myTeam, team(fromId)]);
-    news.insert(0, '🤝 ${p.name} sezon sonuna kadar ${teamName(fromId)} takımından kiralandı.');
+    _notify('🤝 ${p.name} sezon sonuna kadar ${teamName(fromId)} takımından kiralandı.');
     return null;
   }
 
@@ -1080,6 +1162,25 @@ class GameState {
   }
 
   Future<void> _ageAndBeginSeason({bool forceAuto = false}) async {
+    final notes = <String>[];
+    // Kiralik oyuncular sezon sonunda sahibi kulube doner; sezon istatistikleri ve kupa sifirlanir
+    for (final p in players.where((p) => p.isLoan == 1).toList()) {
+      final parent = p.loanParentTeamId;
+      if (parent != 0 && teams.any((t) => t.id == parent)) {
+        if (p.teamId == teamId) notes.add('🤝 ${p.name} kiralık dönemini tamamladı, ${teamName(parent)} takımına döndü.');
+        p.teamId = parent;
+        p.contract = 3; // sezon basi azaltmasindan sonra da gecerli kalsin
+      }
+      p.isLoan = 0;
+      p.loanParentTeamId = 0;
+    }
+    for (final p in players) {
+      p.goalsScored = 0;
+      p.assists = 0;
+      p.appearances = 0;
+    }
+    cupRound = 1;
+    cupEliminated = false;
     for (final p in players) {
       p.age++;
       final mine = p.teamId == teamId;
@@ -1097,7 +1198,6 @@ class GameState {
       p.contract--;
       p.morale = ((p.morale + kBaseMorale) / 2).round();
     }
-    final notes = <String>[];
     await _offseasonRoster(notes);
     final b = gdb.db.batch();
     for (final p in players) {
@@ -1113,10 +1213,14 @@ class GameState {
       p.yellows = 0;
     }
     await gdb.db.delete('PlayerStatus');
-    news = notes;
+    news = [];
     season++;
     week = 1;
     lastResults = [];
+    for (final n in notes) {
+      _notify(n);
+    }
+    unawaited(gdb.db.delete('News', where: 'id NOT IN (SELECT id FROM News ORDER BY id DESC LIMIT 200)'));
     offers = [];
     await gdb.db.delete('Offers');
     await _generateFixtures();

@@ -198,4 +198,25 @@ void main() {
     final old = _p(2, 'MID', 50, age: 32, vision: 15);
     expect(leadershipScore(old) > leadershipScore(young), true);
   });
+
+  test('tesis çarpanı gelişimi artırır, gençlik bonusu kaliteyi artırır', () {
+    int total(double boost) {
+      final rng = Random(9);
+      var s = 0;
+      for (var i = 0; i < 30000; i++) {
+        s += weeklyGrowth(rng, age: 19, ca: 40, pa: 90, grp: 'MID', focus: Training.balanced, morale: 70, boost: boost);
+      }
+      return s;
+    }
+
+    expect(total(1.48) > total(1.0), true);
+    final pool = _squad(1, 100);
+    final plain = generateYouth(Random(4), pool, pool, 20);
+    final boosted = generateYouth(Random(4), pool, pool, 20, bonus: 4);
+    int avg(List<NewPlayer> l) => l.fold<int>(0, (a, n) => a + n.ca) ~/ l.length;
+    expect(avg(boosted) > avg(plain), true);
+    for (final n in boosted) {
+      expect(n.pa <= 90, true);
+    }
+  });
 }

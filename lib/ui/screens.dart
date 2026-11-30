@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/career.dart';
 import '../core/engine.dart';
 import '../core/game_state.dart';
 import '../core/match.dart';
+import '../core/news.dart';
 import '../core/squad.dart';
 import '../data/game_db.dart';
 import 'live_match.dart';
@@ -348,9 +350,35 @@ class HomeScreen extends StatefulWidget {
 
 
 class _HomeScreenState extends State<HomeScreen> {
-  int tab = 0;
+  int tab = -1; // -1: ana sayfa (menü); 0..5: bölümler
   bool busy = false;
   GameState get g => widget.game;
+
+  static const _sectionNames = ['Maç', 'Tablo ve İstatistik', 'Taktik', 'Haberler', 'Transfer', 'Kulüp'];
+  int _lastUnread = 0;
+  int _lastWeek = 0;
+  int _lastSeason = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastUnread = g.unreadCount;
+    _lastWeek = g.week;
+    _lastSeason = g.season;
+  }
+
+  /// Gün (hafta) geçerken yeni haber geldiyse rahatsız etmeyen kısa bir tık sesi.
+  void _checkNewsSound() {
+    final u = g.unreadCount;
+    final dayPassed = g.week != _lastWeek || g.season != _lastSeason;
+    if (dayPassed && u > _lastUnread && g.soundOn) {
+      SystemSound.play(SystemSoundType.click);
+      HapticFeedback.selectionClick();
+    }
+    _lastUnread = u;
+    _lastWeek = g.week;
+    _lastSeason = g.season;
+  }
 
   Future<void> _run(Future<void> Function() f) async {
     setState(() => busy = true);
@@ -358,36 +386,158 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() => busy = false);
   }
 
+  void _openSection(int i) => setState(() => tab = i);
+
+  Future<void> _closeSection() async {
+    if (tab == 3) await g.markAllRead();
+    if (mounted) setState(() => tab = -1);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (g.sacked) return _dismissedScreen();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _checkNewsSound();
+    });
+    final unread = g.unreadCount;
+    final inHub = tab < 0;
     final pages = [_matchTab(), _tableTab(), _tacticTab(), _newsTab(), _transferTab(), _clubTab()];
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('${g.myTeam.name} • Sezon ${g.season}'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.home_outlined),
-            tooltip: 'Ana Menüye Dön',
-            onPressed: () => _confirmExitToMainMenu(),
-          ),
-        ],
-        bottom: busy ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator()) : null,
-      ),
-      body: pages[tab],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: tab,
-        onDestinationSelected: (i) => setState(() => tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.sports_soccer), label: 'Maç'),
-          NavigationDestination(icon: Icon(Icons.leaderboard), label: 'Tablo'),
-          NavigationDestination(icon: Icon(Icons.dashboard_customize), label: 'Taktik'),
-          NavigationDestination(icon: Icon(Icons.newspaper), label: 'Haberler'),
-          NavigationDestination(icon: Icon(Icons.swap_horiz), label: 'Transfer'),
-          NavigationDestination(icon: Icon(Icons.business), label: 'Kulüp'),
-        ],
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        if (tab >= 0) {
+          _closeSection();
+        } else {
+          _confirmExitToMainMenu();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: inHub ? null : IconButton(icon: const Icon(Icons.arrow_back), onPressed: _closeSection),
+          title: Text(inHub ? '${g.myTeam.name} • Sezon ${g.season}' : _sectionNames[tab]),
+          actions: [
+            IconButton(
+              tooltip: 'Haberler',
+              icon: Badge(
+                isLabelVisible: unread > 0,
+                label: Text('$unread'),
+                child: Icon(unread > 0 ? Icons.mark_email_unread : Icons.mail_outline,
+                    color: unread > 0 ? Colors.amber : null),
+              ),
+              onPressed: () {
+                if (tab != 3) _openSection(3);
+              },
+            ),
+            if (inHub)
+              IconButton(
+                icon: const Icon(Icons.home_outlined),
+                tooltip: 'Kayıt / Ana Menü',
+                onPressed: () => _confirmExitToMainMenu(),
+              ),
+          ],
+          bottom: busy ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator()) : null,
+        ),
+        body: inHub ? _hub() : pages[tab],
       ),
     );
+  }
+
+  // ---- Ana sayfa (menü) ----
+  Widget _menuTile(IconData icon, String label, VoidCallback onTap, {bool alert = false, int badge = 0}) {
+    final color = alert ? Colors.amber : null;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Center(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Badge(
+              isLabelVisible: badge > 0,
+              label: Text('$badge'),
+              child: Icon(icon, size: 30, color: color),
+            ),
+            const SizedBox(height: 6),
+            Text(label, style: TextStyle(color: color, fontWeight: alert ? FontWeight.bold : FontWeight.normal)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _hub() {
+    final next = g.myFixture(g.week);
+    final unread = g.unreadCount;
+    final over = g.seasonOver;
+    return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(over ? 'Sezon bitti' : 'Hafta ${g.week} / ${g.totalWeeks}',
+                style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 6),
+            if (!over)
+              next == null
+                  ? const Text('Bu hafta maçınız yok (bay).')
+                  : Row(children: [
+                      TeamBadge(name: g.teamName(next.home), size: 26),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text('${g.teamName(next.home)} – ${g.teamName(next.away)}')),
+                    ]),
+            const SizedBox(height: 8),
+            Wrap(spacing: 16, runSpacing: 4, children: [
+              Text('Sıra: ${g.myPos}. (hedef ${g.target}.)'),
+              Text('Bütçe: ${money(g.myTeam.budget)}'),
+              Text('Yönetim: ${g.satisfaction.round()}/100'),
+            ]),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 8),
+      if (over)
+        FilledButton.icon(
+          onPressed: () => _openSection(0),
+          icon: const Icon(Icons.emoji_events),
+          label: const Text('Sezon Sonu'),
+        )
+      else ...[
+        FilledButton.icon(
+          onPressed: busy ? null : _playLive,
+          icon: const Icon(Icons.play_arrow),
+          label: Text(next == null ? 'Haftayı Geç' : 'Maça Çık (canlı)'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: busy ? null : () => _run(g.quickPlayWeek),
+          icon: const Icon(Icons.fast_forward),
+          label: const Text('Hızlı Simüle'),
+        ),
+      ],
+      const SizedBox(height: 12),
+      GridView.count(
+        crossAxisCount: 2,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+        childAspectRatio: 1.7,
+        children: [
+          _menuTile(Icons.sports_soccer, 'Maç', () => _openSection(0)),
+          _menuTile(Icons.leaderboard, 'Tablo', () => _openSection(1)),
+          _menuTile(Icons.dashboard_customize, 'Taktik', () => _openSection(2)),
+          _menuTile(unread > 0 ? Icons.mark_email_unread : Icons.mail_outline, 'Haberler', () => _openSection(3),
+              alert: unread > 0, badge: unread),
+          _menuTile(Icons.swap_horiz, 'Transfer', () => _openSection(4)),
+          _menuTile(Icons.business, 'Kulüp', () => _openSection(5)),
+          _menuTile(Icons.save_outlined, 'Kayıt / Ana Menü', _confirmExitToMainMenu),
+          _menuTile(g.soundOn ? Icons.volume_up : Icons.volume_off, g.soundOn ? 'Ses: Açık' : 'Ses: Kapalı', () async {
+            await g.setSound(!g.soundOn);
+            if (mounted) setState(() {});
+          }),
+        ],
+      ),
+    ]);
   }
 
   Future<void> _confirmExitToMainMenu() async {
@@ -942,82 +1092,53 @@ class _HomeScreenState extends State<HomeScreen> {
     ]);
   }
 
-  // ---- Haberler Sayfasi ----
-  Widget _newsTab() {
-    final hasClubNews = g.news.isNotEmpty;
-    final hasMarketNews = g.marketNews.isNotEmpty;
-    final hasResults = g.lastResults.isNotEmpty;
+  // ---- Haberler (gelen kutusu) ----
+  String newsFilter = 'ALL';
 
-    if (!hasClubNews && !hasMarketNews && !hasResults) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+  Widget _newsTab() {
+    final items = g.inbox.where((n) => newsFilter == 'ALL' || n.kind.name == newsFilter).toList();
+    return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
+      Wrap(spacing: 6, children: [
+        ChoiceChip(label: const Text('Tümü'), selected: newsFilter == 'ALL', onSelected: (_) => setState(() => newsFilter = 'ALL')),
+        for (final k in NewsKind.values)
+          ChoiceChip(
+              label: Text(k.label), selected: newsFilter == k.name, onSelected: (_) => setState(() => newsFilter = k.name)),
+      ]),
+      const SizedBox(height: 8),
+      if (g.lastResults.isNotEmpty)
+        Card(
+          child: ExpansionTile(
+            leading: const Icon(Icons.scoreboard, color: Colors.lightBlue),
+            title: const Text('Geçen hafta sonuçları'),
             children: [
-              Icon(Icons.feed_outlined, size: 64, color: Colors.white24),
-              SizedBox(height: 12),
-              Text('Henüz yeni bir haber veya gelişme yok.', style: TextStyle(color: Colors.white54)),
-              SizedBox(height: 6),
-              Text('Haftalık maçlar oynandıkça transfer ve kulüp haberleri burada yer alacaktır.',
-                  textAlign: TextAlign.center, style: TextStyle(color: Colors.white38, fontSize: 12)),
+              for (final r in g.lastResults)
+                Padding(padding: const EdgeInsets.fromLTRB(16, 2, 16, 6), child: Align(alignment: Alignment.centerLeft, child: Text(r))),
             ],
           ),
         ),
-      );
-    }
-
-    return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
-      if (hasClubNews) ...[
-        Row(children: [
-          const Icon(Icons.notifications_active, color: Colors.amber, size: 20),
-          const SizedBox(width: 8),
-          Text('Kulüp & Kadro Gelişmeleri', style: Theme.of(context).textTheme.titleMedium),
-        ]),
-        const Divider(),
-        for (final n in g.news)
-          Card(
-            margin: const EdgeInsets.symmetric(vertical: 4),
-            child: ListTile(
-              leading: const Icon(Icons.info_outline, color: Colors.blueAccent),
-              title: Text(n),
-            ),
+      if (items.isEmpty)
+        const Padding(
+          padding: EdgeInsets.all(32),
+          child: Center(
+            child: Text('Henüz haber yok. Maçlar oynandıkça kulüp, transfer ve medya haberleri burada görünür.',
+                textAlign: TextAlign.center, style: TextStyle(color: Colors.white54)),
           ),
-        const SizedBox(height: 16),
-      ],
-      if (hasMarketNews) ...[
-        Row(children: [
-          const Icon(Icons.swap_horizontal_circle, color: Colors.greenAccent, size: 20),
-          const SizedBox(width: 8),
-          Text('Transfer Piyasası & Lig Haberleri', style: Theme.of(context).textTheme.titleMedium),
-        ]),
-        const Divider(),
-        for (final m in g.marketNews)
-          Card(
-            margin: const EdgeInsets.symmetric(vertical: 4),
-            child: ListTile(
-              leading: const Icon(Icons.paid_outlined, color: Colors.green),
-              title: Text(m),
-            ),
+        ),
+      for (final n in items)
+        Card(
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          child: ListTile(
+            leading: Icon(n.read ? Icons.drafts_outlined : Icons.mark_email_unread,
+                color: n.read ? Colors.white38 : Colors.amber),
+            title: Text(n.text,
+                style: TextStyle(
+                    color: n.read ? null : Colors.amber, fontWeight: n.read ? FontWeight.normal : FontWeight.bold)),
+            subtitle: Text('Sezon ${n.season} • Hafta ${n.week} • ${n.kind.label}',
+                style: const TextStyle(fontSize: 12, color: Colors.white54)),
           ),
-        const SizedBox(height: 16),
-      ],
-      if (hasResults) ...[
-        Row(children: [
-          const Icon(Icons.scoreboard, color: Colors.lightBlue, size: 20),
-          const SizedBox(width: 8),
-          Text('Geçen Hafta Sonuçları', style: Theme.of(context).textTheme.titleMedium),
-        ]),
-        const Divider(),
-        for (final r in g.lastResults)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Text(r, style: const TextStyle(fontSize: 14)),
-          ),
-      ],
+        ),
     ]);
   }
-
 
   // ---- Transfer ----
   String filter = 'ALL';
@@ -1167,7 +1288,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     if (ok != true) return;
     await _run(() => g.acceptOffer(o));
-    if (mounted) setState(() => tab = 0);
+    if (mounted) setState(() => tab = -1);
   }
 
   Widget _dismissedScreen() => Scaffold(
@@ -1366,11 +1487,15 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Bu sezon elendiniz. Gelecek sezon tekrar katılacaksınız.'
               : g.cupRound > 3
                   ? 'Kupayı bu sezon müzenize götürdünüz!'
-                  : 'Sıradaki Kupa Maçını Oyna'),
+                  : g.canPlayCup
+                      ? 'Sıradaki Kupa Maçını Oyna'
+                      : 'Sıradaki tur ${g.cupWeek(g.cupRound)}. haftada oynanır'),
           trailing: (g.cupEliminated || g.cupRound > 3)
               ? null
               : FilledButton(
-                  onPressed: () {
+                  onPressed: !g.canPlayCup
+                      ? null
+                      : () {
                     final res = g.playCupMatch();
                     if (!mounted) return;
                     setState(() {});
