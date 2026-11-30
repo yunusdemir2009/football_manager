@@ -22,6 +22,13 @@ class Player {
   int morale = 70;
   int contract = 3;
 
+  // Istatistikler & Kiralama
+  int goalsScored = 0;
+  int assists = 0;
+  int appearances = 0;
+  int isLoan = 0; // 1 ise kiralik
+  int loanParentTeamId = 0;
+
   /// Maca yansiyan guc: moral 70'ten +-30 saparsa en fazla +-1,5 CA.
   double get effCa => ca + (morale - 70) * 0.05;
 

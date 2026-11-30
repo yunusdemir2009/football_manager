@@ -10,14 +10,56 @@ class GameDb {
   late Database db;
   late String path;
 
-  static Future<GameDb> open() async {
+  static Future<GameDb> open({int slot = 1}) async {
     final g = GameDb();
-    g.path = join(await getDatabasesPath(), 'game.db');
+    final name = slot == 1 ? 'game.db' : 'game_slot_$slot.db';
+    g.path = join(await getDatabasesPath(), name);
     if (!await databaseExists(g.path)) {
       await g._copyAsset();
     }
     await g._openAndPrepare();
     return g;
+  }
+
+  /// Belirtilen slotun ozet bilgilerini doner (slot bos ise null)
+  static Future<Map<String, Object?>?> getSlotSummary(int slot) async {
+    final name = slot == 1 ? 'game.db' : 'game_slot_$slot.db';
+    final p = join(await getDatabasesPath(), name);
+    if (!await databaseExists(p)) return null;
+    Database? d;
+    try {
+      d = await openDatabase(p);
+      final saves = await d.query('Save', where: 'id = 1');
+      if (saves.isEmpty) return null;
+      final s = saves.first;
+      final tid = s['team_id'] as int?;
+      if (tid == null) return null;
+      final teams = await d.query('Teams', where: 'id = ?', whereArgs: [tid]);
+      final leagues = await d.query('Leagues', where: 'id = ?', whereArgs: [s['league_id']]);
+      final teamName = teams.isNotEmpty ? teams.first['name'] as String? : 'Bilinmeyen Takım';
+      final leagueName = leagues.isNotEmpty ? leagues.first['name'] as String? : 'Bilinmeyen Lig';
+      return {
+        'slot': slot,
+        'team_name': teamName,
+        'league_name': leagueName,
+        'season': s['season'],
+        'week': s['week'],
+        'sat': s['sat'],
+      };
+    } catch (_) {
+      return null;
+    } finally {
+      await d?.close();
+    }
+  }
+
+  /// Slotu siler
+  static Future<void> deleteSlot(int slot) async {
+    final name = slot == 1 ? 'game.db' : 'game_slot_$slot.db';
+    final p = join(await getDatabasesPath(), name);
+    if (await databaseExists(p)) {
+      await deleteDatabase(p);
+    }
   }
 
   Future<void> _copyAsset() async {
@@ -51,12 +93,19 @@ class GameDb {
       'closed INTEGER DEFAULT 0',
       'captain INTEGER', // Faz 3
       'training INTEGER DEFAULT 0',
+      'stadium_level INTEGER DEFAULT 1',
+      'facility_level INTEGER DEFAULT 1',
+      'cup_round INTEGER DEFAULT 0',
+      'cup_won INTEGER DEFAULT 0',
     ]) {
       try {
         await db.execute('ALTER TABLE Save ADD COLUMN $col');
       } catch (_) {}
     }
-    await db.execute('CREATE TABLE IF NOT EXISTS PlayerState(player_id INTEGER PRIMARY KEY, morale INTEGER, contract INTEGER)');
+    await db.execute('CREATE TABLE IF NOT EXISTS PlayerState('
+        'player_id INTEGER PRIMARY KEY, morale INTEGER, contract INTEGER, '
+        'goals INTEGER DEFAULT 0, assists INTEGER DEFAULT 0, apps INTEGER DEFAULT 0, '
+        'is_loan INTEGER DEFAULT 0, parent_team INTEGER DEFAULT 0)');
     await db.execute('CREATE TABLE IF NOT EXISTS Offers(team_id INTEGER PRIMARY KEY, reason TEXT)');
     await db.execute('CREATE TABLE IF NOT EXISTS Career('
         'id INTEGER PRIMARY KEY AUTOINCREMENT, season INTEGER, team_name TEXT, league_name TEXT, '

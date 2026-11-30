@@ -129,7 +129,7 @@ bool lineupValid(List<Player> xi, Formation f) {
 
 // ---------------- Puanlama ----------------
 
-Rating _rating(List<Player> xi, Formation f, Mentality m, Pressing pr, double Function(Player) eff) {
+Rating _rating(List<Player> xi, Formation f, Mentality m, Pressing pr, double Function(Player) eff, {String quickOrder = 'normal'}) {
   double mean(String g, double dflt) {
     final l = xi.where((p) => p.grp == g).toList();
     if (l.isEmpty) return dflt;
@@ -142,9 +142,22 @@ Rating _rating(List<Player> xi, Formation f, Mentality m, Pressing pr, double Fu
   final d = mean('DEF', 30);
   final mid = mean('MID', 30);
   final fw = mean('FWD', mid - 5);
+
+  double qAtt = 0, qDef = 0;
+  if (quickOrder == 'attack_all') {
+    qAtt = 2.5;
+    qDef = -2.0;
+  } else if (quickOrder == 'park_bus') {
+    qAtt = -2.5;
+    qDef = 3.0;
+  } else if (quickOrder == 'counter') {
+    qAtt = 1.0;
+    qDef = 1.0;
+  }
+
   return Rating(
-    (2 * fw + mid) / 3 + f.attMod + m.attMod + pr.attMod - penalty,
-    (2 * d + gk) / 3 + f.defMod + m.defMod + pr.defMod - penalty,
+    (2 * fw + mid) / 3 + f.attMod + m.attMod + pr.attMod + qAtt - penalty,
+    (2 * d + gk) / 3 + f.defMod + m.defMod + pr.defMod + qDef - penalty,
   );
 }
 
@@ -172,6 +185,10 @@ class MatchSide {
   int onTarget = 0;
   int yellows = 0;
   int reds = 0;
+
+  // Hızlı taktik emirleri (Canlı maç)
+  // 'normal', 'attack_all', 'park_bus', 'counter'
+  String quickOrder = 'normal';
 
   MatchSide({
     required this.teamId,
@@ -239,7 +256,8 @@ class MatchSession {
     return p.effCa * (1 - t);
   }
 
-  Rating _rateSide(MatchSide s) => _rating(s.xi, s.formation, s.mentality, s.pressing, (p) => _eff(p, s));
+  Rating _rateSide(MatchSide s) =>
+      _rating(s.xi, s.formation, s.mentality, s.pressing, (p) => _eff(p, s), quickOrder: s.quickOrder);
 
   /// Taktik/oyuncu degisikliginden sonra puanlari yenile.
   void refresh() {
@@ -311,9 +329,19 @@ class MatchSession {
       } else {
         ag++;
       }
+      shooter.goalsScored++;
+      // Asist sec
+      final assistCand = atk.xi.where((p) => p.id != shooter.id && p.grp != 'GK').toList();
+      Player? assister;
+      if (assistCand.isNotEmpty && rng.nextDouble() < 0.75) {
+        assister = _pick(assistCand, (p) => (p.passing + p.vision + 1) * (p.grp == 'MID' ? 2.0 : 1.0));
+        if (assister != null) assister.assists++;
+      }
+
+      final assistStr = assister != null ? ' (Asist: ${assister.name})' : '';
       events.add(MatchEvent(
         minute,
-        "$minute'  ⚽ GOL! ${shooter.name} (${atk.teamName})   $hg-$ag",
+        "$minute'  ⚽ GOL! ${shooter.name}$assistStr (${atk.teamName})   $hg-$ag",
         EventKind.goal,
         atk.teamId,
       ));
@@ -437,6 +465,11 @@ class MatchSession {
     events.add(MatchEvent(minute, "$minute'  🔄 ${s.teamName}: ${inn.name} ⇄ ${out.name}", EventKind.sub, s.teamId));
     refresh();
     return null;
+  }
+
+  void setQuickOrder(MatchSide s, String order) {
+    s.quickOrder = order;
+    refresh();
   }
 
   void setMentality(MatchSide s, Mentality m) {

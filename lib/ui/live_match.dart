@@ -68,9 +68,18 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
   }
 
   Future<void> _finish() async {
+    if (saving) return;
     setState(() => saving = true);
-    await widget.game.finishWeek();
-    if (mounted) Navigator.of(context).pop();
+    try {
+      await widget.game.finishWeek();
+    } catch (e) {
+      debugPrint('finishWeek error: $e');
+    } finally {
+      if (mounted) {
+        setState(() => saving = false);
+        Navigator.of(context).pop();
+      }
+    }
   }
 
   void _openSubs() {
@@ -168,7 +177,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
   Widget _tactics() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Column(children: [
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: 6, runSpacing: 0, crossAxisAlignment: WrapCrossAlignment.center, children: [
           const Text('Mentalite:', style: TextStyle(fontSize: 12)),
           for (final m in Mentality.values)
@@ -199,6 +208,68 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
                     },
             ),
         ]),
+        const SizedBox(height: 4),
+        Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          const Text('Kenar Talimatı:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.amber)),
+          ChoiceChip(
+            label: const Text('Dengeli'),
+            visualDensity: VisualDensity.compact,
+            selected: mine.quickOrder == 'normal',
+            onSelected: s.finished ? null : (_) => setState(() => s.setQuickOrder(mine, 'normal')),
+          ),
+          ChoiceChip(
+            label: const Text('🔥 Yüklen!'),
+            visualDensity: VisualDensity.compact,
+            selected: mine.quickOrder == 'attack_all',
+            onSelected: s.finished ? null : (_) => setState(() => s.setQuickOrder(mine, 'attack_all')),
+          ),
+          ChoiceChip(
+            label: const Text('🚌 Otobüsü Çek'),
+            visualDensity: VisualDensity.compact,
+            selected: mine.quickOrder == 'park_bus',
+            onSelected: s.finished ? null : (_) => setState(() => s.setQuickOrder(mine, 'park_bus')),
+          ),
+          ChoiceChip(
+            label: const Text('⚡ Kontra Atak'),
+            visualDensity: VisualDensity.compact,
+            selected: mine.quickOrder == 'counter',
+            onSelected: s.finished ? null : (_) => setState(() => s.setQuickOrder(mine, 'counter')),
+          ),
+        ]),
+        if (s.minute == 45 && !playing && !s.finished) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: Colors.amber.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.amber),
+            ),
+            child: Row(children: [
+              const Icon(Icons.record_voice_over, color: Colors.amber, size: 20),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text('Devre Arası Konuşması: Takımını motive et!', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+              ),
+              FilledButton.tonal(
+                onPressed: () {
+                  for (final p in mine.xi) {
+                    p.morale = (p.morale + 6).clamp(0, 100);
+                  }
+                  s.events.add(MatchEvent(
+                    45,
+                    "45' 🗣️ Menajer devre arasında takımı ateşledi! Oyuncuların morali yükseldi.",
+                    EventKind.sub,
+                    mine.teamId,
+                  ));
+                  setState(() {});
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Takım motive edildi!')));
+                },
+                child: const Text('Motive Et (+Moral)'),
+              ),
+            ]),
+          ),
+        ],
       ]),
     );
   }
@@ -222,34 +293,85 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
   Widget build(BuildContext context) {
     final events = s.events.where((e) => showAll || e.important).toList().reversed.toList();
     return PopScope(
-      canPop: s.finished && !saving,
+      canPop: true,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (!didPop) {
+          Navigator.of(context).pop();
+        }
+      },
       child: Scaffold(
-        appBar: AppBar(title: const Text('Canlı Maç'), automaticallyImplyLeading: false),
+        appBar: AppBar(
+          title: const Text('Canlı Maç'),
+          automaticallyImplyLeading: false,
+          actions: [
+            if (s.finished)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: FilledButton.icon(
+                  onPressed: saving ? null : _finish,
+                  icon: saving
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.check, size: 18),
+                  label: Text(saving ? 'Kaydediliyor...' : 'Maçı Bitir & Çık'),
+                ),
+              )
+            else
+              TextButton.icon(
+                onPressed: () {
+                  _skipToEnd();
+                  _finish();
+                },
+                icon: const Icon(Icons.fast_forward, size: 18),
+                label: const Text('Hızlı Bitir'),
+              ),
+          ],
+        ),
+        bottomNavigationBar: s.finished
+            ? Container(
+                padding: const EdgeInsets.all(12),
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                    backgroundColor: Theme.of(context).colorScheme.primary,
+                  ),
+                  onPressed: saving ? null : _finish,
+                  icon: saving
+                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.arrow_forward),
+                  label: Text(saving ? 'Kaydediliyor...' : 'Maçı Bitir ve Devam Et', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                ),
+              )
+            : null,
         body: ListView(physics: const AlwaysScrollableScrollPhysics(), children: [
           _scoreboard(),
           _stats(),
           _tactics(),
           const SizedBox(height: 6),
-          Wrap(spacing: 8, children: [
-            if (!s.finished)
-              FilledButton.icon(
-                onPressed: playing ? _pause : _play,
-                icon: Icon(playing ? Icons.pause : Icons.play_arrow),
-                label: Text(playing ? 'Duraklat' : (s.minute == 0 ? 'Başlat' : 'Devam')),
-              ),
-            if (!s.finished)
-              FilledButton.tonal(
-                onPressed: s.minute == 0 ? null : _openSubs,
-                child: Text('Değişiklik (${kMaxSubs - mine.subsUsed})'),
-              ),
-            if (!s.finished) OutlinedButton(onPressed: _toggleSpeed, child: Text('Hız: $_speedLabel')),
-            if (!s.finished) OutlinedButton(onPressed: _skipToEnd, child: const Text('Sona kadar')),
-            if (s.finished)
-              FilledButton(
-                onPressed: saving ? null : _finish,
-                child: const Text('Maçı Bitir'),
-              ),
-          ]),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Wrap(spacing: 8, runSpacing: 8, children: [
+              if (!s.finished)
+                FilledButton.icon(
+                  onPressed: playing ? _pause : _play,
+                  icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+                  label: Text(playing ? 'Duraklat' : (s.minute == 0 ? 'Başlat' : 'Devam')),
+                ),
+              if (!s.finished)
+                FilledButton.tonal(
+                  onPressed: s.minute == 0 ? null : _openSubs,
+                  child: Text('Değişiklik (${kMaxSubs - mine.subsUsed})'),
+                ),
+              if (!s.finished) OutlinedButton(onPressed: _toggleSpeed, child: Text('Hız: $_speedLabel')),
+              if (!s.finished) OutlinedButton(onPressed: _skipToEnd, child: const Text('Sona kadar')),
+              if (s.finished)
+                FilledButton.icon(
+                  onPressed: saving ? null : _finish,
+                  icon: const Icon(Icons.check),
+                  label: Text(saving ? 'Kaydediliyor...' : 'Maçı Bitir'),
+                ),
+            ]),
+          ),
           SwitchListTile(
             dense: true,
             title: const Text('Tüm pozisyonları göster'),
