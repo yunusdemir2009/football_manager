@@ -44,6 +44,7 @@ python tools/build_game_db.py --src Small_Database.db --out assets/game.db
 - Ana sayfa: sıradaki maç, sıra/bütçe/yönetim özeti, oyna/hızlı simüle ve tüm menüler (Maç, Tablo, Taktik, Haberler, Transfer, Kulüp, Kayıt/Ana Menü, Ses).
 - 5 kayıt slotu (`game.db`, `game_slot_2..5.db`); oyun otomatik kaydedilir.
 - Haberler: kalıcı gelen kutusu (`News` tablosu); okunmamışlar ✉ simgesi ve sarı yazıyla görünür, hafta geçerken yeni haber varsa kısa bir tık sesi çalar (Ses: Açık/Kapalı). Türler: kulüp, teklif, piyasa, medya, kupa.
+- Ek özellikler: zorluk seviyesi (Kulüp sekmesi), 10 başarı (`Achievements` tablosu), sezon sonu özeti/ödüller, Maç sekmesinde rakip raporu.
 
 ## Durum
 Bkz. proje özeti. UEFA kupaları henüz simüle edilmiyor (veride `Competitions` tablosu var).
