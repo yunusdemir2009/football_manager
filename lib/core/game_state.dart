@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart';
 import '../data/game_db.dart';
 import 'career.dart';
 import 'engine.dart';
+import 'extras.dart';
 import 'match.dart';
 import 'news.dart';
 import 'squad.dart';
@@ -30,6 +31,8 @@ class GameState {
   List<String> news = []; // bu haftanin kullanici haberleri (Maç sekmesi)
   List<NewsItem> inbox = []; // kalici haber kutusu (en yeni basta)
   bool soundOn = true; // gun gecerken yeni haber uyarisi
+  Difficulty difficulty = Difficulty.normal;
+  Set<String> achieved = {}; // kazanilan basari kimlikleri
 
   // Kariyer (Faz 2)
   double satisfaction = kStartSatisfaction; // yonetim memnuniyeti 0-100
@@ -105,6 +108,8 @@ class GameState {
     s.cupEliminated = cr < 0; // elenme: cup_round negatif saklanir
     s.cupRound = cr.abs().clamp(1, 4).toInt();
     s.soundOn = ((m['sound'] as int?) ?? 1) == 1;
+    s.difficulty = Difficulty.values[((m['difficulty'] as int?) ?? 1).clamp(0, Difficulty.values.length - 1).toInt()];
+    s.achieved = {for (final r in await gdb.achievements()) r['id'] as String};
     s.inbox = [
       for (final r in await gdb.inbox())
         NewsItem(r['id'] as int, (r['season'] as int?) ?? 1, (r['week'] as int?) ?? 1,
@@ -218,6 +223,7 @@ class GameState {
           'facility_level': facilityLevel,
           'cup_round': cupEliminated ? -cupRound : cupRound,
           'sound': soundOn ? 1 : 0,
+          'difficulty': difficulty.index,
           'cup_won': totalTrophiesWon,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
@@ -513,6 +519,56 @@ class GameState {
       await _dismiss('Görevden alındı');
     } else if (seasonOver && !closed) {
       await _closeSeason();
+    }
+    await _checkAchievements();
+  }
+
+  // ---- ek ozellikler: zorluk, basarilar, sezon ozeti, rakip raporu ----
+  Future<void> setDifficulty(Difficulty d) async {
+    difficulty = d;
+    await _saveMeta();
+  }
+
+  /// Sezon ozeti (sezon bitince anlamli).
+  SeasonSummary? seasonSummary() => buildSummary(standings(), players, teamName);
+
+  /// Siradaki rakip icin rapor; bu hafta mac yoksa null.
+  OpponentReport? opponentReport() {
+    final f = myFixture(week);
+    if (f == null) return null;
+    final opp = f.home == teamId ? f.away : f.home;
+    return buildReport(
+        mine: squad(teamId), opp: squad(opp), oppIsHome: opp == f.home, oppForm: formOf(opp));
+  }
+
+  Future<void> _checkAchievements() async {
+    final res = <(int, int)>[];
+    final mineFx = fixtures.where((f) => f.played && (f.home == teamId || f.away == teamId)).toList()
+      ..sort((a, b) => a.week.compareTo(b.week));
+    for (final f in mineFx) {
+      res.add(f.home == teamId ? (f.hg!, f.ag!) : (f.ag!, f.hg!));
+    }
+    final st = streaksOf(res);
+    final scorers = topScorers(count: 1);
+    final facts = AchFacts(
+      wins: st.wins,
+      winStreak: st.winStreak,
+      unbeaten: st.unbeaten,
+      bigWin: st.bigWin,
+      seasonClosed: seasonOver && closed,
+      pos: myPos,
+      target: target,
+      cupsWon: totalTrophiesWon,
+      budget: myTeam.budget,
+      startBudget: startBudget,
+      careerSeasons: careerLog.length,
+      topScorerIsMine: scorers.isNotEmpty && scorers.first.goalsScored > 0 && scorers.first.teamId == teamId,
+    );
+    for (final id in newAchievements(achieved, facts)) {
+      achieved.add(id);
+      await gdb.db.insert('Achievements', {'id': id, 'season': season}, conflictAlgorithm: ConflictAlgorithm.ignore);
+      final a = achievementById(id);
+      if (a != null) _notify('${a.emoji} Başarı kazandın: ${a.title} – ${a.desc}', kind: NewsKind.club);
     }
   }
 
@@ -826,8 +882,10 @@ class GameState {
     final opp = isHome ? mine.ag! : mine.hg!;
     final res = my > opp ? 1 : (my == opp ? 0 : -1);
     satisfaction = (satisfaction +
-            satisfactionDelta(
-                result: res, pos: myPos, target: target, played: myPlayed, totalGames: myGames))
+            scaleSatisfaction(
+                satisfactionDelta(
+                    result: res, pos: myPos, target: target, played: myPlayed, totalGames: myGames),
+                difficulty))
         .clamp(0.0, 100.0)
         .toDouble();
     return shouldSack(satisfaction: satisfaction, played: myPlayed, totalGames: myGames);
@@ -871,6 +929,10 @@ class GameState {
   Future<void> _closeSeason() async {
     closed = true;
     final pos = myPos;
+    final sum = seasonSummary();
+    if (sum != null) {
+      _notify('📰 Sezon özeti – ${sum.lines.take(3).join(' • ')}', kind: NewsKind.media);
+    }
     satisfaction = (satisfaction +
             seasonEndDelta(pos: pos, target: target, budget: myTeam.budget, startBudget: startBudget))
         .clamp(0.0, 100.0)
@@ -985,7 +1047,7 @@ class GameState {
   }
 
   // ---- transfer ----
-  int buyPrice(Player p) => (p.value * 1.1).round();
+  int buyPrice(Player p) => (p.value * 1.1 * difficulty.buyFactor).round();
   int sellPrice(Player p) => (p.value * 0.8).round();
 
   int _groupCount(int tid, String grp) => players.where((p) => p.teamId == tid && p.grp == grp).length;

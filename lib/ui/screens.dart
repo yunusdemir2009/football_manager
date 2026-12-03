@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../core/career.dart';
 import '../core/engine.dart';
+import '../core/extras.dart';
 import '../core/game_state.dart';
 import '../core/match.dart';
 import '../core/news.dart';
@@ -592,6 +593,7 @@ class _HomeScreenState extends State<HomeScreen> {
         const SizedBox(height: 12),
         _boardCard(),
         const SizedBox(height: 12),
+        _summaryCard(),
         if (g.offers.isNotEmpty) ...[
           Text('Gelen teklifler', style: Theme.of(context).textTheme.titleMedium),
           const Divider(),
@@ -637,6 +639,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ]),
           ),
         ),
+      if (next != null) _opponentCard(),
       const SizedBox(height: 12),
       FilledButton.icon(
         onPressed: busy ? null : _playLive,
@@ -850,6 +853,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 Text('CA: ${p.ca}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.greenAccent)),
               ]),
+              if (p.teamId == g.teamId)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text('Potansiyel: ${'★' * ((p.pa - 40) ~/ 10).clamp(1, 5).toInt()}  (en fazla ${p.pa})'),
+                ),
               const Divider(height: 24),
               Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
                 _profileStat('Maç', '${p.appearances}'),
@@ -1517,6 +1525,88 @@ class _HomeScreenState extends State<HomeScreen> {
     ]);
   }
 
+  // ---- Ek ozellikler: sezon ozeti, rakip raporu, basarilar, zorluk ----
+  Widget _summaryCard() {
+    final sum = g.seasonSummary();
+    if (sum == null) return const SizedBox.shrink();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Sezon özeti ve ödüller', style: Theme.of(context).textTheme.titleMedium),
+          const Divider(),
+          for (final l in sum.lines) Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text(l)),
+        ]),
+      ),
+    );
+  }
+
+  Widget _opponentCard() {
+    final r = g.opponentReport();
+    if (r == null) return const SizedBox.shrink();
+    return Card(
+      child: ExpansionTile(
+        leading: const Icon(Icons.search),
+        title: const Text('Rakip raporu'),
+        subtitle: Text(r.strengthText),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (r.danger != null) Text('⚠️ Tehlikeli oyuncu: ${r.danger}'),
+          if (r.absent > 0) Text('🩹 Rakipte ${r.absent} önemli eksik var'),
+          const SizedBox(height: 4),
+          Text('💡 ${r.tip}'),
+        ],
+      ),
+    );
+  }
+
+  Widget _achievementsSection() {
+    final got = kAchievements.where((a) => g.achieved.contains(a.id)).length;
+    return Card(
+      child: ExpansionTile(
+        leading: const Icon(Icons.military_tech),
+        title: const Text('Başarılar'),
+        subtitle: Text('$got / ${kAchievements.length} kazanıldı'),
+        children: [
+          for (final a in kAchievements)
+            ListTile(
+              dense: true,
+              leading: Text(a.emoji, style: TextStyle(fontSize: 22, color: g.achieved.contains(a.id) ? null : Colors.white24)),
+              title: Text(a.title,
+                  style: TextStyle(
+                      fontWeight: g.achieved.contains(a.id) ? FontWeight.bold : FontWeight.normal,
+                      color: g.achieved.contains(a.id) ? null : Colors.white54)),
+              subtitle: Text(a.desc),
+              trailing: g.achieved.contains(a.id) ? const Icon(Icons.check_circle, color: Colors.greenAccent) : null,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _difficultySection() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Zorluk seviyesi', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          SegmentedButton<Difficulty>(
+            segments: [for (final d in Difficulty.values) ButtonSegment(value: d, label: Text(d.label))],
+            selected: {g.difficulty},
+            onSelectionChanged: (v) async {
+              await g.setDifficulty(v.first);
+              if (mounted) setState(() {});
+            },
+          ),
+          const SizedBox(height: 6),
+          Text(g.difficulty.desc, style: const TextStyle(color: Colors.white54)),
+        ]),
+      ),
+    );
+  }
+
   Widget _clubTab() {
     final squad = g.squad(g.teamId)..sort((a, b) => b.value.compareTo(a.value));
     return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
@@ -1527,6 +1617,10 @@ class _HomeScreenState extends State<HomeScreen> {
       _facilitiesSection(),
       const SizedBox(height: 12),
       _developmentSection(),
+      const SizedBox(height: 12),
+      _achievementsSection(),
+      const SizedBox(height: 12),
+      _difficultySection(),
       const SizedBox(height: 12),
       Text('Kariyer geçmişi', style: Theme.of(context).textTheme.titleMedium),
       const Divider(),
