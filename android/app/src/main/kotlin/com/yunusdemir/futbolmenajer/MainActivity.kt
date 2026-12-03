@@ -1,4 +1,4 @@
-package com.example.football_manager
+package com.yunusdemir.futbolmenajer
 
 import io.flutter.embedding.android.FlutterActivity
 

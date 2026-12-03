@@ -99,6 +99,10 @@ class GameDb {
       'cup_won INTEGER DEFAULT 0',
       'sound INTEGER DEFAULT 1',
       'difficulty INTEGER DEFAULT 1',
+      'euro_comp INTEGER DEFAULT 0',
+      'euro_qual INTEGER DEFAULT 0',
+      'euro_round INTEGER DEFAULT 1',
+      'euro_won INTEGER DEFAULT 0',
     ]) {
       try {
         await db.execute('ALTER TABLE Save ADD COLUMN $col');

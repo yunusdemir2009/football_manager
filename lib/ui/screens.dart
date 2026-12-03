@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../core/career.dart';
 import '../core/engine.dart';
+import '../core/euro.dart';
 import '../core/extras.dart';
 import '../core/game_state.dart';
 import '../core/match.dart';
@@ -1474,6 +1475,59 @@ class _HomeScreenState extends State<HomeScreen> {
     ]);
   }
 
+  Widget _euroSection() {
+    if (g.euroComp == EuroComp.none) {
+      if (g.euroQual == EuroComp.none) return const SizedBox.shrink();
+      return Card(
+        child: ListTile(
+          leading: Text(g.euroQual.emoji, style: const TextStyle(fontSize: 28)),
+          title: Text('Gelecek sezon: ${g.euroQual.label}'),
+          subtitle: const Text('Avrupa biletini aldınız.'),
+        ),
+      );
+    }
+    final c = g.euroComp;
+    final done = g.euroRound > 4;
+    final status = g.euroElim
+        ? 'Elendiniz (${kEuroRounds[(g.euroRound - 1).clamp(0, 3)]})'
+        : done
+            ? 'Kupayı kazandınız!'
+            : g.canPlayEuro
+                ? 'Sıradaki: ${kEuroRounds[g.euroRound - 1]} maçı hazır'
+                : 'Sıradaki: ${kEuroRounds[g.euroRound - 1]} • ${g.euroWeekOf(g.euroRound)}. hafta';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Card(
+        color: Colors.blue.withValues(alpha: 0.08),
+        child: ListTile(
+          leading: Text(c.emoji, style: const TextStyle(fontSize: 30)),
+          title: Text(c.label),
+          subtitle: Text('$status • Avrupa kupaları: 🏆 ${g.euroTitles}'),
+          trailing: g.canPlayEuro
+              ? FilledButton(
+                  onPressed: () {
+                    final res = g.playEuroMatch();
+                    if (!mounted) return;
+                    setState(() {});
+                    if (res != null) {
+                      showDialog(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: Text(c.label),
+                          content: Text(res),
+                          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Tamam'))],
+                        ),
+                      );
+                    }
+                  },
+                  child: const Text('Oyna'),
+                )
+              : null,
+        ),
+      ),
+    );
+  }
+
   Widget _cupSection() {
     final roundNames = ['Çeyrek Final', 'Yarı Final', 'Büyük Final', 'Kupa Şampiyonu!'];
     final currentRoundName = roundNames[(g.cupRound - 1).clamp(0, 3)];
@@ -1612,6 +1666,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
       _boardCard(),
       const SizedBox(height: 12),
+      _euroSection(),
       _cupSection(),
       const SizedBox(height: 12),
       _facilitiesSection(),

@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart';
 import '../data/game_db.dart';
 import 'career.dart';
 import 'engine.dart';
+import 'euro.dart';
 import 'extras.dart';
 import 'match.dart';
 import 'news.dart';
@@ -60,6 +61,13 @@ class GameState {
   String cupOpponent = '';
   int totalTrophiesWon = 0;
 
+  // Avrupa kupalari (Faz 4)
+  EuroComp euroComp = EuroComp.none; // bu sezon katildigi kupa
+  EuroComp euroQual = EuroComp.none; // gelecek sezon hak kazandigi kupa
+  int euroRound = 1; // 1..4 (Son 16, Ceyrek, Yari, Final); 5 = sampiyon
+  bool euroElim = false;
+  int euroTitles = 0;
+
   // Taktik
   Formation formation = kFormations.first;
   Mentality mentality = Mentality.balanced;
@@ -80,6 +88,7 @@ class GameState {
     await s._loadClubs();
     s.rep = s.prestige[teamId] ?? 50;
     s._setupSeasonGoals();
+    s.euroComp = qualifyComp(s.target, s.teams.length, s._myLeagueStrength);
     await s._generateFixtures();
     s.ensureLineup(forceAuto: true);
     await s._saveMeta();
@@ -108,6 +117,13 @@ class GameState {
     s.cupEliminated = cr < 0; // elenme: cup_round negatif saklanir
     s.cupRound = cr.abs().clamp(1, 4).toInt();
     s.soundOn = ((m['sound'] as int?) ?? 1) == 1;
+    EuroComp ec(Object? v) => EuroComp.values[((v as int?) ?? 0).clamp(0, EuroComp.values.length - 1).toInt()];
+    s.euroComp = ec(m['euro_comp']);
+    s.euroQual = ec(m['euro_qual']);
+    final er = (m['euro_round'] as int?) ?? 1;
+    s.euroElim = er < 0;
+    s.euroRound = er.abs().clamp(1, 5).toInt();
+    s.euroTitles = (m['euro_won'] as int?) ?? 0;
     s.difficulty = Difficulty.values[((m['difficulty'] as int?) ?? 1).clamp(0, Difficulty.values.length - 1).toInt()];
     s.achieved = {for (final r in await gdb.achievements()) r['id'] as String};
     s.inbox = [
@@ -224,6 +240,10 @@ class GameState {
           'cup_round': cupEliminated ? -cupRound : cupRound,
           'sound': soundOn ? 1 : 0,
           'difficulty': difficulty.index,
+          'euro_comp': euroComp.index,
+          'euro_qual': euroQual.index,
+          'euro_round': euroElim ? -euroRound : euroRound,
+          'euro_won': euroTitles,
           'cup_won': totalTrophiesWon,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
@@ -942,6 +962,10 @@ class GameState {
       await _dismiss('Sezon sonunda görevden alındı');
       return;
     }
+    euroQual = qualifyComp(pos, teams.length, _myLeagueStrength);
+    if (euroQual != EuroComp.none) {
+      _notify('${euroQual.emoji} Gelecek sezon ${euroQual.label} oynamaya hak kazandınız!', kind: NewsKind.cup);
+    }
     await _logCareer(pos <= target ? 'Hedef tutturuldu' : 'Hedef kaçırıldı');
     if (pos <= target && satisfaction >= 55) {
       await _makeOffers();
@@ -959,6 +983,7 @@ class GameState {
     await _loadTeamsAndPlayers();
     await _loadClubs();
     satisfaction = kStartSatisfaction;
+    euroQual = EuroComp.none;
     await _ageAndBeginSeason(forceAuto: true);
   }
 
@@ -1149,6 +1174,48 @@ class GameState {
     }
   }
 
+  // ---- Avrupa kupalari (Faz 4) ----
+  int get _myLeagueStrength {
+    for (final c in clubs) {
+      if (c.id == teamId) return c.strength;
+    }
+    return 5;
+  }
+
+  int euroWeekOf(int round) => euroWeek(round, totalWeeks);
+  bool get canPlayEuro =>
+      euroComp != EuroComp.none && !euroElim && euroRound <= 4 && week >= euroWeekOf(euroRound) && !seasonOver;
+
+  /// Siradaki Avrupa maci; sonuc metnini doner (null = oynanamaz).
+  String? playEuroMatch() {
+    if (!canPlayEuro) return null;
+    final me = clubs.where((c) => c.id == teamId).toList();
+    if (me.isEmpty) return null;
+    final opp = pickEuroOpponent(rng, clubs, prestige, euroComp, euroRound, me.first);
+    if (opp == null) return null;
+    final res = playTie(rng, teamStrength(myXI), euroStrength(prestige[opp.id] ?? 50));
+    final roundName = kEuroRounds[(euroRound - 1).clamp(0, 3)];
+    final tag = '${euroComp.label} $roundName';
+    if (res.won) {
+      final prize = euroPrize(euroComp, euroRound);
+      myTeam.budget += prize;
+      if (euroRound >= 4) {
+        euroRound = 5;
+        euroTitles++;
+        _notify('🏆 ${euroComp.label} ŞAMPİYONU! Finalde ${opp.name} yenildi (${res.score}). Ödül: ${_mil(prize)}', kind: NewsKind.cup);
+      } else {
+        euroRound++;
+        _notify('🎉 $tag: ${opp.name} (${opp.country}) yenildi, ${res.score}. Ödül: ${_mil(prize)}', kind: NewsKind.cup);
+      }
+      _saveMeta();
+      return '$tag: ${opp.name} (${opp.country}) takımını ${res.score} yendiniz! Ödül: ${_mil(prize)}';
+    }
+    euroElim = true;
+    _notify('❌ $tag: ${opp.name} (${opp.country}) takımına ${res.score} kaybedip elendiniz.', kind: NewsKind.cup);
+    _saveMeta();
+    return '$tag: ${opp.name} (${opp.country}) takımına ${res.score} kaybettiniz, elendiniz.';
+  }
+
   // ---- Tesis Geliştirme ----
   int get stadiumUpgradeCost => stadiumLevel * 3000000;
   int get facilityUpgradeCost => facilityLevel * 2500000;
@@ -1243,6 +1310,10 @@ class GameState {
     }
     cupRound = 1;
     cupEliminated = false;
+    euroComp = euroQual;
+    euroQual = EuroComp.none;
+    euroRound = 1;
+    euroElim = false;
     for (final p in players) {
       p.age++;
       final mine = p.teamId == teamId;
