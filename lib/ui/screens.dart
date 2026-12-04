@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -357,7 +359,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool busy = false;
   GameState get g => widget.game;
 
-  static const _sectionNames = ['Maç', 'Tablo ve İstatistik', 'Taktik', 'Haberler', 'Transfer', 'Kulüp'];
+  static const _sectionNames = ['Maç', 'Tablo ve İstatistik', 'Taktik', 'Haberler', 'Transfer', 'Kulüp', 'Fikstür'];
   int _lastUnread = 0;
   int _lastWeek = 0;
   int _lastSeason = 0;
@@ -404,7 +406,7 @@ class _HomeScreenState extends State<HomeScreen> {
     });
     final unread = g.unreadCount;
     final inHub = tab < 0;
-    final pages = [_matchTab(), _tableTab(), _tacticTab(), _newsTab(), _transferTab(), _clubTab()];
+    final pages = [_matchTab(), _tableTab(), _tacticTab(), _newsTab(), _transferTab(), _clubTab(), _fixtureTab()];
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
@@ -533,6 +535,7 @@ class _HomeScreenState extends State<HomeScreen> {
               alert: unread > 0, badge: unread),
           _menuTile(Icons.swap_horiz, 'Transfer', () => _openSection(4)),
           _menuTile(Icons.business, 'Kulüp', () => _openSection(5)),
+          _menuTile(Icons.calendar_month, 'Fikstür', () => _openSection(6)),
           _menuTile(Icons.save_outlined, 'Kayıt / Ana Menü', _confirmExitToMainMenu),
           _menuTile(g.soundOn ? Icons.volume_up : Icons.volume_off, g.soundOn ? 'Ses: Açık' : 'Ses: Kapalı', () async {
             await g.setSound(!g.soundOn);
