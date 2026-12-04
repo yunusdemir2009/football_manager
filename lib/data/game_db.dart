@@ -103,6 +103,8 @@ class GameDb {
       'euro_qual INTEGER DEFAULT 0',
       'euro_round INTEGER DEFAULT 1',
       'euro_won INTEGER DEFAULT 0',
+      'coach_level INTEGER DEFAULT 1',
+      'doctor_level INTEGER DEFAULT 1',
     ]) {
       try {
         await db.execute('ALTER TABLE Save ADD COLUMN $col');
@@ -116,6 +118,9 @@ class GameDb {
         'id INTEGER PRIMARY KEY AUTOINCREMENT, season INTEGER, week INTEGER, kind INTEGER, text TEXT, '
         'read INTEGER DEFAULT 0)');
     await db.execute('CREATE TABLE IF NOT EXISTS Achievements(id TEXT PRIMARY KEY, season INTEGER)');
+    await db.execute('CREATE TABLE IF NOT EXISTS PlayerHistory('
+        'player_id INTEGER, season INTEGER, team_name TEXT, apps INTEGER, goals INTEGER, assists INTEGER, ca INTEGER, '
+        'PRIMARY KEY(player_id, season))');
     await db.execute('CREATE TABLE IF NOT EXISTS Offers(team_id INTEGER PRIMARY KEY, reason TEXT)');
     await db.execute('CREATE TABLE IF NOT EXISTS Career('
         'id INTEGER PRIMARY KEY AUTOINCREMENT, season INTEGER, team_name TEXT, league_name TEXT, '
@@ -146,6 +151,9 @@ class GameDb {
       db.query('News', orderBy: 'id DESC', limit: limit);
 
   Future<List<Map<String, Object?>>> achievements() => db.query('Achievements');
+
+  Future<List<Map<String, Object?>>> playerHistory(int playerId) =>
+      db.query('PlayerHistory', where: 'player_id = ?', whereArgs: [playerId], orderBy: 'season DESC', limit: 8);
 
   Future<List<Map<String, Object?>>> offers() => db.query('Offers');
 

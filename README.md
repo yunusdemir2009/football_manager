@@ -45,6 +45,7 @@ python tools/build_game_db.py --src Small_Database.db --out assets/game.db
 - 5 kayıt slotu (`game.db`, `game_slot_2..5.db`); oyun otomatik kaydedilir.
 - Haberler: kalıcı gelen kutusu (`News` tablosu); okunmamışlar ✉ simgesi ve sarı yazıyla görünür, hafta geçerken yeni haber varsa kısa bir tık sesi çalar (Ses: Açık/Kapalı). Türler: kulüp, teklif, piyasa, medya, kupa.
 - Avrupa kupaları (Kulüp sekmesi): sezon sonu sıralamaya göre CL/EL/ECL hakkı, 4 tur eleme, ikramiye. Uygulama kimliği `com.yunusdemir.futbolmenajer`.
+- Menajer araçları: transfer pazarlığı, basın toplantısı, antrenör/doktor seviyeleri, oyuncu sezon geçmişi. Play Store notları: `docs/PLAY_STORE.md`.
 - Ek özellikler: zorluk seviyesi (Kulüp sekmesi), 10 başarı (`Achievements` tablosu), sezon sonu özeti/ödüller, Maç sekmesinde rakip raporu.
 
 ## Durum

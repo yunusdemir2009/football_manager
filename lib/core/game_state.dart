@@ -8,6 +8,7 @@ import 'career.dart';
 import 'engine.dart';
 import 'euro.dart';
 import 'extras.dart';
+import 'manager.dart';
 import 'match.dart';
 import 'news.dart';
 import 'squad.dart';
@@ -60,6 +61,9 @@ class GameState {
   bool cupEliminated = false;
   String cupOpponent = '';
   int totalTrophiesWon = 0;
+  int coachLevel = 1; // 1..5: antrenman verimi
+  int doctorLevel = 1; // 1..5: sakatlik suresi
+  int pressWeek = 0; // basin toplantisi yapilan hafta (bellekte)
 
   // Avrupa kupalari (Faz 4)
   EuroComp euroComp = EuroComp.none; // bu sezon katildigi kupa
@@ -124,6 +128,8 @@ class GameState {
     s.euroElim = er < 0;
     s.euroRound = er.abs().clamp(1, 5).toInt();
     s.euroTitles = (m['euro_won'] as int?) ?? 0;
+    s.coachLevel = ((m['coach_level'] as int?) ?? 1).clamp(1, 5).toInt();
+    s.doctorLevel = ((m['doctor_level'] as int?) ?? 1).clamp(1, 5).toInt();
     s.difficulty = Difficulty.values[((m['difficulty'] as int?) ?? 1).clamp(0, Difficulty.values.length - 1).toInt()];
     s.achieved = {for (final r in await gdb.achievements()) r['id'] as String};
     s.inbox = [
@@ -244,6 +250,8 @@ class GameState {
           'euro_qual': euroQual.index,
           'euro_round': euroElim ? -euroRound : euroRound,
           'euro_won': euroTitles,
+          'coach_level': coachLevel,
+          'doctor_level': doctorLevel,
           'cup_won': totalTrophiesWon,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
@@ -686,7 +694,7 @@ class GameState {
           grp: p.grp,
           focus: training,
           morale: p.morale,
-          boost: 1.0 + (facilityLevel - 1) * 0.12);
+          boost: (1.0 + (facilityLevel - 1) * 0.12) * coachBoost(coachLevel));
       if (g != 0) {
         p.ca = (p.ca + g).clamp(1, 99).toInt();
         p.value = valueOf(p.ca, p.age);
@@ -1010,9 +1018,10 @@ class GameState {
       s.injuries.forEach((id, w) {
         final p = byId[id];
         if (p == null) return;
-        p.injuryWeeks = w;
+        final ww = mineP(p) ? doctorReduce(w, doctorLevel) : w;
+        p.injuryWeeks = ww;
         changed.add(p);
-        if (mineP(p)) _notify('🩹 ${p.name} sakatlandı: $w hafta yok.');
+        if (mineP(p)) _notify('🩹 ${p.name} sakatlandı: $ww hafta yok.');
       });
       s.bans.forEach((id, w) {
         final p = byId[id];
@@ -1078,9 +1087,24 @@ class GameState {
   int _groupCount(int tid, String grp) => players.where((p) => p.teamId == tid && p.grp == grp).length;
 
   /// Basariliysa null, degilse hata mesaji.
-  Future<String?> buy(Player p) async {
+  Future<String?> buy(Player p) => buyAt(p, buyPrice(p));
+
+  /// Pazarlik: teklif kabul, karsi teklif ya da ret. Kabulde transfer yapilir.
+  Future<({String? error, int? counter})> negotiate(Player p, int offer) async {
+    final full = buyPrice(p);
+    final r = bargain(rng, offer, full);
+    switch (r.kind) {
+      case BargainKind.accepted:
+        return (error: await buyAt(p, r.price), counter: null);
+      case BargainKind.counter:
+        return (error: null, counter: r.price);
+      case BargainKind.refused:
+        return (error: '${teamName(p.teamId)} teklifi reddetti', counter: null);
+    }
+  }
+
+  Future<String?> buyAt(Player p, int price) async {
     if (p.teamId == teamId) return 'Oyuncu zaten takımınızda';
-    final price = buyPrice(p);
     if (myTeam.budget < price) return 'Bütçe yetersiz';
     if (squad(teamId).length >= kMaxSquad) return 'Kadro dolu (maks. $kMaxSquad)';
     if (squad(p.teamId).length <= kMinSquad || _groupCount(p.teamId, p.grp) <= (kMinByGroup[p.grp] ?? 0)) {
@@ -1244,6 +1268,47 @@ class GameState {
     return null;
   }
 
+  // ---- Antrenor, doktor, basin toplantisi ----
+  int get coachUpgradeCost => staffUpgradeCost(coachLevel);
+  int get doctorUpgradeCost => staffUpgradeCost(doctorLevel);
+
+  Future<String?> upgradeStaff({required bool coach}) async {
+    final lvl = coach ? coachLevel : doctorLevel;
+    if (lvl >= 5) return 'Maksimum seviyede (5/5)';
+    final cost = staffUpgradeCost(lvl);
+    if (myTeam.budget < cost) return 'Bütçe yetersiz (${_mil(cost)} gerekli)';
+    myTeam.budget -= cost;
+    if (coach) {
+      coachLevel++;
+    } else {
+      doctorLevel++;
+    }
+    await gdb.db.update('Teams', {'budget': myTeam.budget}, where: 'id = ?', whereArgs: [teamId]);
+    await _saveMeta();
+    _notify(coach ? '🧑‍🏫 Antrenör kadrosu güçlendirildi (Seviye $coachLevel/5).' : '🩺 Sağlık ekibi güçlendirildi (Seviye $doctorLevel/5).');
+    return null;
+  }
+
+  bool get canPress => !seasonOver && pressWeek != week && myFixture(week) != null;
+
+  /// Mac oncesi basin toplantisi (haftada bir). Sonuc metnini doner.
+  Future<String?> pressConference(PressChoice c) async {
+    if (!canPress) return null;
+    pressWeek = week;
+    final f = formOf(teamId);
+    final o = pressOutcome(rng, c, f.isEmpty ? null : f.last);
+    final b = gdb.db.batch();
+    for (final p in squad(teamId)) {
+      p.morale = (p.morale + o.morale).clamp(0, 100).toInt();
+      _stateRow(b, p);
+    }
+    await b.commit(noResult: true);
+    satisfaction = (satisfaction + o.satisfaction).clamp(0.0, 100.0).toDouble();
+    await _saveMeta();
+    _notify(o.text, kind: NewsKind.media);
+    return o.text;
+  }
+
   // ---- Kiralama ----
   int loanFee(Player p) => (p.value * 0.15).round();
 
@@ -1292,6 +1357,23 @@ class GameState {
 
   Future<void> _ageAndBeginSeason({bool forceAuto = false}) async {
     final notes = <String>[];
+    // Oyuncu sezon gecmisi: kendi kadronun sezon istatistikleri (sifirlanmadan once)
+    final hb = gdb.db.batch();
+    for (final p in squad(teamId)) {
+      hb.insert(
+          'PlayerHistory',
+          {
+            'player_id': p.id,
+            'season': season,
+            'team_name': teamName(teamId),
+            'apps': p.appearances,
+            'goals': p.goalsScored,
+            'assists': p.assists,
+            'ca': p.ca,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+    await hb.commit(noResult: true);
     // Kiralik oyuncular sezon sonunda sahibi kulube doner; sezon istatistikleri ve kupa sifirlanir
     for (final p in players.where((p) => p.isLoan == 1).toList()) {
       final parent = p.loanParentTeamId;

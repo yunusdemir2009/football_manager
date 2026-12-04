@@ -6,6 +6,7 @@ import '../core/engine.dart';
 import '../core/euro.dart';
 import '../core/extras.dart';
 import '../core/game_state.dart';
+import '../core/manager.dart';
 import '../core/match.dart';
 import '../core/news.dart';
 import '../core/squad.dart';
@@ -641,6 +642,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       if (next != null) _opponentCard(),
+      _pressCard(),
       const SizedBox(height: 12),
       FilledButton.icon(
         onPressed: busy ? null : _playLive,
@@ -880,6 +882,23 @@ class _HomeScreenState extends State<HomeScreen> {
                 _profileStat('Yıllık Maaş', money(p.wage)),
                 _profileStat('Sözleşme', '${p.contract} Yıl'),
               ]),
+              if (p.teamId == g.teamId)
+                FutureBuilder<List<Map<String, Object?>>>(
+                  future: g.gdb.playerHistory(p.id),
+                  builder: (ctx, snap) {
+                    final rows = snap.data ?? const <Map<String, Object?>>[];
+                    if (rows.isEmpty) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        const Text('Sezon geçmişi', style: TextStyle(fontWeight: FontWeight.bold)),
+                        for (final r in rows)
+                          Text('Sezon ${r['season']}: ${r['team_name']} • ${r['apps']} maç • ${r['goals']} gol • ${r['assists']} asist • CA ${r['ca']}',
+                              style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                      ]),
+                    );
+                  },
+                ),
             ],
           ),
         ),
@@ -1208,12 +1227,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: Text('Kirala: ${money(g.loanFee(p))}'),
                     )
                   : FilledButton.tonal(
-                      onPressed: () async {
-                        final err = await g.buy(p);
-                        if (!mounted) return;
-                        setState(() {});
-                        snack(context, err ?? '${p.name} transfer edildi');
-                      },
+                      onPressed: () => _bargainDialog(p),
                       child: Text(money(g.buyPrice(p))),
                     ),
               onTap: () => _showPlayerProfile(p),
@@ -1472,7 +1486,31 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
         ),
       ),
+      _staffCard(true),
+      _staffCard(false),
     ]);
+  }
+
+  Widget _staffCard(bool coach) {
+    final lvl = coach ? g.coachLevel : g.doctorLevel;
+    return Card(
+      child: ListTile(
+        leading: Icon(coach ? Icons.sports : Icons.medical_services, size: 36, color: coach ? Colors.orangeAccent : Colors.redAccent),
+        title: Text('${coach ? 'Antrenör' : 'Doktor'} Seviyesi: $lvl/5'),
+        subtitle: Text(coach ? 'Antrenman gelişimi +%${(lvl - 1) * 8}' : 'Sakatlık süreleri −%${(lvl - 1) * 10}'),
+        trailing: lvl >= 5
+            ? const Chip(label: Text('Maksimum'))
+            : FilledButton.tonal(
+                onPressed: () async {
+                  final err = await g.upgradeStaff(coach: coach);
+                  if (!mounted) return;
+                  setState(() {});
+                  snack(context, err ?? 'Geliştirildi!');
+                },
+                child: Text('Yükselt: ${money(coach ? g.coachUpgradeCost : g.doctorUpgradeCost)}'),
+              ),
+      ),
+    );
   }
 
   Widget _euroSection() {
