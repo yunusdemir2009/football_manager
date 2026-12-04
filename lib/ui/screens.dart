@@ -1620,6 +1620,164 @@ class _HomeScreenState extends State<HomeScreen> {
     ]);
   }
 
+  // ---- Fikstur ----
+  int? _fxTeam; // null: tum lig (hafta hafta), deger: o takimin tum maclari
+  int? _fxWeek; // tum lig gorunumunde secili hafta (null: bu hafta)
+
+  Widget _fixtureRow(Fixture f) {
+    final mine = f.home == g.teamId || f.away == g.teamId;
+    final style = TextStyle(fontWeight: mine ? FontWeight.bold : FontWeight.normal, color: mine ? Colors.amber : null);
+    return ListTile(
+      dense: true,
+      tileColor: mine ? Colors.amber.withValues(alpha: 0.06) : null,
+      title: Row(children: [
+        Expanded(child: Text(g.teamName(f.home), textAlign: TextAlign.right, style: style, overflow: TextOverflow.ellipsis)),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Text(f.played ? '${f.hg} - ${f.ag}' : 'vs', style: style),
+        ),
+        Expanded(child: Text(g.teamName(f.away), style: style, overflow: TextOverflow.ellipsis)),
+      ]),
+    );
+  }
+
+  Widget _fixtureTab() {
+    final total = g.totalWeeks;
+    final teams = [...g.teams]..sort((a, b) => a.name.compareTo(b.name));
+    final cur = (_fxWeek ?? (g.week > total ? total : g.week)).clamp(1, max(1, total)).toInt();
+    final List<Widget> body;
+    if (_fxTeam == null) {
+      final list = g.fixturesOfWeek(cur);
+      body = [
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          IconButton(
+            icon: const Icon(Icons.chevron_left),
+            onPressed: cur > 1 ? () => setState(() => _fxWeek = cur - 1) : null,
+          ),
+          Text('Hafta $cur / $total${cur == g.week ? ' (bu hafta)' : ''}', style: Theme.of(context).textTheme.titleMedium),
+          IconButton(
+            icon: const Icon(Icons.chevron_right),
+            onPressed: cur < total ? () => setState(() => _fxWeek = cur + 1) : null,
+          ),
+        ]),
+        if (list.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('Bu hafta maç yok.')),
+        for (final f in list) _fixtureRow(f),
+      ];
+    } else {
+      final id = _fxTeam!;
+      final list = g.fixtures.where((f) => f.home == id || f.away == id).toList()
+        ..sort((a, b) => a.week.compareTo(b.week));
+      body = [
+        for (final f in list)
+          Row(children: [
+            SizedBox(
+              width: 44,
+              child: Text('H${f.week}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: f.week == g.week ? Colors.amber : Colors.white54)),
+            ),
+            Expanded(child: _fixtureRow(f)),
+          ]),
+      ];
+    }
+    return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(12), children: [
+      InputDecorator(
+        decoration: const InputDecoration(labelText: 'Görünüm', border: OutlineInputBorder(), isDense: true),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<int?>(
+            isExpanded: true,
+            isDense: true,
+            value: _fxTeam,
+            items: [
+              const DropdownMenuItem<int?>(value: null, child: Text('Tüm lig (hafta hafta)')),
+              DropdownMenuItem<int?>(value: g.teamId, child: Text('Benim takımım: ${g.myTeam.name}')),
+              for (final t in teams.where((t) => t.id != g.teamId))
+                DropdownMenuItem<int?>(value: t.id, child: Text(t.name)),
+            ],
+            onChanged: (v) => setState(() => _fxTeam = v),
+          ),
+        ),
+      ),
+      const SizedBox(height: 8),
+      ...body,
+    ]);
+  }
+
+  // ---- Transfer pazarligi ve basin toplantisi ----
+  Future<void> _bargainDialog(Player p) async {
+    final full = g.buyPrice(p);
+    final pct = await showDialog<int>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text('${p.name} için teklif'),
+        children: [
+          for (final v in const [100, 90, 80])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, v),
+              child: Text(v == 100 ? 'Tam fiyat: ${money(full)}' : '%$v teklif: ${money((full * v / 100).round())}'),
+            ),
+        ],
+      ),
+    );
+    if (pct == null || !mounted) return;
+    final offer = (full * pct / 100).round();
+    if (pct == 100) {
+      final err = await g.buyAt(p, offer);
+      if (!mounted) return;
+      setState(() {});
+      snack(context, err ?? '${p.name} transfer edildi');
+      return;
+    }
+    final r = await g.negotiate(p, offer);
+    if (!mounted) return;
+    if (r.counter != null) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Karşı teklif'),
+          content: Text('${g.teamName(p.teamId)} ${money(r.counter!)} istiyor. Kabul edilsin mi?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Vazgeç')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Kabul')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+      final err = await g.buyAt(p, r.counter!);
+      if (!mounted) return;
+      setState(() {});
+      snack(context, err ?? '${p.name} transfer edildi');
+      return;
+    }
+    setState(() {});
+    snack(context, r.error ?? '${p.name} transfer edildi');
+  }
+
+  Widget _pressCard() {
+    if (!g.canPress) return const SizedBox.shrink();
+    return Card(
+      child: ExpansionTile(
+        leading: const Icon(Icons.mic),
+        title: const Text('Basın toplantısı'),
+        subtitle: const Text('Maç öncesi açıklama yap (haftada bir)'),
+        children: [
+          for (final c in PressChoice.values)
+            ListTile(
+              dense: true,
+              title: Text(c.label),
+              subtitle: Text(c.desc),
+              onTap: () async {
+                final t = await g.pressConference(c);
+                if (!mounted) return;
+                setState(() {});
+                if (t != null) snack(context, t);
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
   // ---- Ek ozellikler: sezon ozeti, rakip raporu, basarilar, zorluk ----
   Widget _summaryCard() {
     final sum = g.seasonSummary();
