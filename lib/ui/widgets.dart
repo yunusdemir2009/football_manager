@@ -317,3 +317,84 @@ class PitchPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
+
+/// Basit cizgi grafik (paket gerektirmez). [invert]: kucuk deger yukarida (lig sirasi icin).
+class SparkLine extends StatelessWidget {
+  final List<double> values;
+  final List<double>? second; // ikinci cizgi (ornegin yenilen gol)
+  final Color color;
+  final Color secondColor;
+  final double height;
+  final bool invert;
+  const SparkLine({
+    super.key,
+    required this.values,
+    this.second,
+    this.color = Colors.greenAccent,
+    this.secondColor = Colors.redAccent,
+    this.height = 80,
+    this.invert = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: height,
+      width: double.infinity,
+      child: CustomPaint(painter: _SparkPainter(values, second, color, secondColor, invert)),
+    );
+  }
+}
+
+class _SparkPainter extends CustomPainter {
+  final List<double> a;
+  final List<double>? b;
+  final Color ca, cb;
+  final bool invert;
+  _SparkPainter(this.a, this.b, this.ca, this.cb, this.invert);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final all = [...a, ...?b];
+    if (all.isEmpty) return;
+    var lo = all.reduce((x, y) => x < y ? x : y);
+    var hi = all.reduce((x, y) => x > y ? x : y);
+    if (hi - lo < 1e-9) {
+      lo -= 1;
+      hi += 1;
+    }
+    const pad = 6.0;
+    final w = size.width - pad * 2, h = size.height - pad * 2;
+    final n = a.length > (b?.length ?? 0) ? a.length : (b?.length ?? 0);
+    Offset pt(int i, double v) {
+      final x = n <= 1 ? pad + w / 2 : pad + w * i / (n - 1);
+      var t = (v - lo) / (hi - lo);
+      if (!invert) t = 1 - t;
+      return Offset(x, pad + h * t);
+    }
+
+    final grid = Paint()
+      ..color = Colors.white12
+      ..strokeWidth = 1;
+    canvas.drawLine(Offset(pad, pad + h), Offset(pad + w, pad + h), grid);
+    void draw(List<double> v, Color c) {
+      final line = Paint()
+        ..color = c
+        ..strokeWidth = 2
+        ..style = PaintingStyle.stroke;
+      final path = Path();
+      for (var i = 0; i < v.length; i++) {
+        final o = pt(i, v[i]);
+        i == 0 ? path.moveTo(o.dx, o.dy) : path.lineTo(o.dx, o.dy);
+      }
+      canvas.drawPath(path, line);
+      canvas.drawCircle(pt(v.length - 1, v.last), 3.5, Paint()..color = c);
+    }
+
+    draw(a, ca);
+    if (b != null && b!.isNotEmpty) draw(b!, cb);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SparkPainter old) => old.a != a || old.b != b || old.invert != invert;
+}

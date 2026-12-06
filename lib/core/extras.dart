@@ -173,7 +173,8 @@ class OpponentReport {
   final String? danger; // en tehlikeli oyuncu
   final int absent; // rakibin ilk 14'unde sakat/cezali sayisi
   final String tip;
-  const OpponentReport(this.strengthDiff, this.strengthText, this.danger, this.absent, this.tip);
+  final List<String> form; // rakibin son maclari (W/D/L)
+  const OpponentReport(this.strengthDiff, this.strengthText, this.danger, this.absent, this.tip, [this.form = const []]);
 }
 
 double _top14(List<Player> squad) {
@@ -222,5 +223,65 @@ OpponentReport buildReport({
   }
   if (absent >= 2) tip += ' Rakipte $absent önemli eksik var.';
   if (badForm) tip += ' Rakip kötü formda.';
-  return OpponentReport(diff, text, danger, absent, tip);
+  return OpponentReport(diff, text, danger, absent, tip, oppForm);
+}
+
+// ---------------- Haftalik seriler (grafikler) ----------------
+class WeeklySeries {
+  final List<double> points; // kumulatif puan
+  final List<double> positions; // her hafta sonu lig sirasi (1 = en iyi)
+  final List<double> gf; // kumulatif atilan gol
+  final List<double> ga; // kumulatif yenilen gol
+  const WeeklySeries(this.points, this.positions, this.gf, this.ga);
+  bool get isEmpty => points.isEmpty;
+}
+
+/// Oynanan her hafta icin kullanici takiminin puan, sira ve gol serileri.
+WeeklySeries weeklySeries(List<Fixture> fixtures, int teamId, List<int> teamIds, Map<int, String> names) {
+  final played = fixtures.where((f) => f.played).toList();
+  final weeks = (played.map((f) => f.week).toSet().toList()..sort());
+  final pts = <double>[], pos = <double>[], gf = <double>[], ga = <double>[];
+  for (final w in weeks) {
+    final upTo = played.where((f) => f.week <= w).toList();
+    final st = computeStandings(teamIds, upTo, names);
+    final i = st.indexWhere((s) => s.teamId == teamId);
+    if (i < 0) continue;
+    pts.add(st[i].points.toDouble());
+    pos.add((i + 1).toDouble());
+    gf.add(st[i].gf.toDouble());
+    ga.add(st[i].ga.toDouble());
+  }
+  return WeeklySeries(pts, pos, gf, ga);
+}
+
+// ---------------- Kulup karnesi ----------------
+/// Karne notu: hedef ile bitis sirasi farkina gore A-F.
+String clubGrade(int pos, int target) {
+  final d = target - pos; // pozitif: hedefin ustunde
+  if (d >= 3) return 'A';
+  if (d >= 0) return 'B';
+  if (d >= -3) return 'C';
+  if (d >= -7) return 'D';
+  return 'F';
+}
+
+List<String> clubReportLines({
+  required int pos,
+  required int target,
+  required int teamCount,
+  required int points,
+  required int gf,
+  required int ga,
+  required int budget,
+  required int startBudget,
+  required String mood,
+}) {
+  final diff = budget - startBudget;
+  return [
+    '📋 Karne notu: ${clubGrade(pos, target)}',
+    '📍 Sıra: $pos. / $teamCount (hedef $target.)',
+    '⚽ $points puan • averaj ${gf - ga >= 0 ? '+' : ''}${gf - ga} ($gf-$ga)',
+    '💰 Bütçe değişimi: ${diff >= 0 ? '+' : '-'}${diff.abs() ~/ 1000}K',
+    '🏢 Yönetim: $mood',
+  ];
 }

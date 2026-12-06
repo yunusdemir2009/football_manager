@@ -129,6 +129,32 @@ class GameDb {
         'id INTEGER PRIMARY KEY AUTOINCREMENT, week INTEGER, home INTEGER, away INTEGER, hg INTEGER, ag INTEGER)');
   }
 
+  String get backupPath => '$path.bak';
+
+  /// Slotun yedegini alir (ayni klasorde .bak dosyasi). Onceki yedegin ustune yazar.
+  Future<void> backup() async {
+    try {
+      await db.rawQuery('PRAGMA wal_checkpoint(FULL)');
+    } catch (_) {}
+    await File(path).copy(backupPath);
+  }
+
+  /// Yedegin tarihi (yedek yoksa null).
+  Future<DateTime?> backupTime() async {
+    final f = File(backupPath);
+    return await f.exists() ? f.lastModified() : null;
+  }
+
+  /// Yedegi geri yukler ve veritabanini yeniden acar.
+  Future<bool> restoreBackup() async {
+    final f = File(backupPath);
+    if (!await f.exists()) return false;
+    await db.close();
+    await f.copy(path);
+    await _openAndPrepare();
+    return true;
+  }
+
   /// Yeni oyun: veritabanini asset'ten sifirla (budce/transfer degisiklikleri silinir).
   Future<void> reset() async {
     await db.close();

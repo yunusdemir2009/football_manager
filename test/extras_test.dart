@@ -80,4 +80,42 @@ void main() {
     strong[1].banWeeks = 1;
     expect(buildReport(mine: mine, opp: strong, oppIsHome: true, oppForm: []).absent, 2);
   });
+
+  test('haftalık seriler: puan, sıra ve gol kümülatif', () {
+    final fx = [
+      Fixture(1, 1, 1, 2, 2, 0),
+      Fixture(2, 1, 3, 4, 1, 1),
+      Fixture(3, 2, 2, 1, 0, 0),
+      Fixture(4, 2, 4, 3, 3, 0),
+      Fixture(5, 3, 1, 3), // oynanmadı
+    ];
+    final ws = weeklySeries(fx, 1, [1, 2, 3, 4], {1: 'A', 2: 'B', 3: 'C', 4: 'D'});
+    expect(ws.points, [3, 4]);
+    expect(ws.gf, [2, 2]);
+    expect(ws.ga, [0, 0]);
+    expect(ws.positions.first, 1);
+    expect(ws.isEmpty, false);
+    expect(weeklySeries([], 1, [1, 2], {1: 'A', 2: 'B'}).isEmpty, true);
+  });
+
+  test('kulüp karnesi notu ve satırları', () {
+    expect(clubGrade(1, 5), 'A');
+    expect(clubGrade(5, 5), 'B');
+    expect(clubGrade(7, 5), 'C');
+    expect(clubGrade(11, 5), 'D');
+    expect(clubGrade(15, 5), 'F');
+    final l = clubReportLines(
+        pos: 3, target: 5, teamCount: 20, points: 60, gf: 50, ga: 30, budget: 900000, startBudget: 1000000, mood: 'Memnun');
+    expect(l.length, 5);
+    expect(l.first, contains('A'));
+    expect(l[2], contains('+20'));
+    expect(l[3], contains('-100K'));
+  });
+
+  test('rakip raporu formu taşır', () {
+    final mine = [for (var i = 0; i < 16; i++) pl(i, 1, 50)];
+    final opp = [for (var i = 0; i < 16; i++) pl(100 + i, 2, 50)];
+    final r = buildReport(mine: mine, opp: opp, oppIsHome: true, oppForm: ['W', 'L']);
+    expect(r.form, ['W', 'L']);
+  });
 }

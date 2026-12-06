@@ -10,6 +10,8 @@ import '../core/extras.dart';
 import '../core/game_state.dart';
 import '../core/manager.dart';
 import '../core/match.dart';
+import '../core/settings.dart';
+import 'settings_screen.dart';
 import '../core/news.dart';
 import '../core/squad.dart';
 import '../data/game_db.dart';
@@ -378,7 +380,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final dayPassed = g.week != _lastWeek || g.season != _lastSeason;
     if (dayPassed && u > _lastUnread && g.soundOn) {
       SystemSound.play(SystemSoundType.click);
-      HapticFeedback.selectionClick();
+      if (AppSettings.instance.haptics) HapticFeedback.selectionClick();
     }
     _lastUnread = u;
     _lastWeek = g.week;
@@ -537,9 +539,12 @@ class _HomeScreenState extends State<HomeScreen> {
           _menuTile(Icons.business, 'Kulüp', () => _openSection(5)),
           _menuTile(Icons.calendar_month, 'Fikstür', () => _openSection(6)),
           _menuTile(Icons.save_outlined, 'Kayıt / Ana Menü', _confirmExitToMainMenu),
-          _menuTile(g.soundOn ? Icons.volume_up : Icons.volume_off, g.soundOn ? 'Ses: Açık' : 'Ses: Kapalı', () async {
-            await g.setSound(!g.soundOn);
-            if (mounted) setState(() {});
+          _menuTile(Icons.settings, 'Ayarlar', () {
+            Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => SettingsScreen(game: g, slot: widget.slot)))
+                .then((_) {
+              if (mounted) setState(() {});
+            });
           }),
         ],
       ),
@@ -700,15 +705,19 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(children: [
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: SegmentedButton<int>(
-          segments: const [
-            ButtonSegment(value: 0, label: Text('Lig Tablosu')),
-            ButtonSegment(value: 1, label: Text('Gol Krallığı')),
-            ButtonSegment(value: 2, label: Text('Asist')),
-            ButtonSegment(value: 3, label: Text('Haftanın 11\'i')),
-          ],
-          selected: {_tableSubTab},
-          onSelectionChanged: (v) => setState(() => _tableSubTab = v.first),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SegmentedButton<int>(
+            segments: const [
+              ButtonSegment(value: 0, label: Text('Lig Tablosu')),
+              ButtonSegment(value: 1, label: Text('Gol Krallığı')),
+              ButtonSegment(value: 2, label: Text('Asist')),
+              ButtonSegment(value: 3, label: Text('Haftanın 11\'i')),
+              ButtonSegment(value: 4, label: Text('Grafik')),
+            ],
+            selected: {_tableSubTab},
+            onSelectionChanged: (v) => setState(() => _tableSubTab = v.first),
+          ),
         ),
       ),
       Expanded(
@@ -718,8 +727,43 @@ class _HomeScreenState extends State<HomeScreen> {
                 ? _topScorersList()
                 : _tableSubTab == 2
                     ? _topAssistersList()
-                    : _teamOfTheWeekView(),
+                    : _tableSubTab == 3
+                        ? _teamOfTheWeekView()
+                        : _chartsView(),
       ),
+    ]);
+  }
+
+  Widget _chartBlock(String title, Widget chart, {String? note}) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 8),
+            chart,
+            if (note != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(note, style: const TextStyle(fontSize: 12, color: Colors.white54))),
+          ]),
+        ),
+      );
+
+  Widget _chartsView() {
+    final ws = weeklySeries(g.fixtures, g.teamId, g.teams.map((t) => t.id).toList(), {for (final t in g.teams) t.id: t.name});
+    final seasons = [for (final r in g.careerLog) (r['pos'] as int?)?.toDouble()].whereType<double>().toList();
+    return ListView(padding: const EdgeInsets.all(12), physics: const AlwaysScrollableScrollPhysics(), children: [
+      if (ws.isEmpty)
+        const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('İlk maçtan sonra grafikler burada görünür.')))
+      else ...[
+        _chartBlock('Puan (hafta hafta)', SparkLine(values: ws.points), note: '${ws.points.last.toInt()} puan'),
+        _chartBlock('Lig sırası', SparkLine(values: ws.positions, invert: true, color: Colors.amber),
+            note: 'Şu an ${ws.positions.last.toInt()}. sıra (yukarı = daha iyi)'),
+        _chartBlock('Gol (yeşil atılan, kırmızı yenilen)', SparkLine(values: ws.gf, second: ws.ga),
+            note: 'Atılan ${ws.gf.last.toInt()} • Yenilen ${ws.ga.last.toInt()}'),
+      ],
+      if (seasons.length >= 2)
+        _chartBlock('Sezonlar arası bitiş sırası', SparkLine(values: seasons, invert: true, color: Colors.lightBlueAccent),
+            note: 'Son sezon ${seasons.last.toInt()}. sıra')
+      else
+        const Padding(padding: EdgeInsets.all(8), child: Text('Sezonlar arası grafik için en az 2 tamamlanmış sezon gerekir.', style: TextStyle(color: Colors.white54))),
     ]);
   }
 
@@ -895,6 +939,14 @@ class _HomeScreenState extends State<HomeScreen> {
                       padding: const EdgeInsets.only(top: 12),
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         const Text('Sezon geçmişi', style: TextStyle(fontWeight: FontWeight.bold)),
+                        if (rows.length >= 2) ...[
+                          const SizedBox(height: 6),
+                          SparkLine(
+                            values: [for (final r in rows.reversed) ((r['ca'] as int?) ?? 0).toDouble(), p.ca.toDouble()],
+                            height: 56,
+                          ),
+                          const Text('Gelişim (CA)', style: TextStyle(fontSize: 11, color: Colors.white38)),
+                        ],
                         for (final r in rows)
                           Text('Sezon ${r['season']}: ${r['team_name']} • ${r['apps']} maç • ${r['goals']} gol • ${r['assists']} asist • CA ${r['ca']}',
                               style: const TextStyle(fontSize: 12, color: Colors.white70)),
@@ -1779,6 +1831,21 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   // ---- Ek ozellikler: sezon ozeti, rakip raporu, basarilar, zorluk ----
+  List<String> _reportLines() {
+    final me = g.standings().firstWhere((x) => x.teamId == g.teamId);
+    return clubReportLines(
+      pos: g.myPos,
+      target: g.target,
+      teamCount: g.teams.length,
+      points: me.points,
+      gf: me.gf,
+      ga: me.ga,
+      budget: g.myTeam.budget,
+      startBudget: g.startBudget,
+      mood: satisfactionLabel(g.satisfaction),
+    );
+  }
+
   Widget _summaryCard() {
     final sum = g.seasonSummary();
     if (sum == null) return const SizedBox.shrink();
@@ -1789,6 +1856,10 @@ class _HomeScreenState extends State<HomeScreen> {
           Text('Sezon özeti ve ödüller', style: Theme.of(context).textTheme.titleMedium),
           const Divider(),
           for (final l in sum.lines) Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text(l)),
+          const Divider(),
+          Text('Kulüp karnesi', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 4),
+          for (final l in _reportLines()) Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Text(l)),
         ]),
       ),
     );
@@ -1805,6 +1876,11 @@ class _HomeScreenState extends State<HomeScreen> {
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (r.form.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(children: [const Text('📈 Rakip formu: '), FormDots(form: r.form)]),
+            ),
           if (r.danger != null) Text('⚠️ Tehlikeli oyuncu: ${r.danger}'),
           if (r.absent > 0) Text('🩹 Rakipte ${r.absent} önemli eksik var'),
           const SizedBox(height: 4),
