@@ -10,6 +10,7 @@ import '../core/extras.dart';
 import '../core/game_state.dart';
 import '../core/manager.dart';
 import '../core/match.dart';
+import '../core/matchday.dart';
 import '../core/settings.dart';
 import 'settings_screen.dart';
 import '../core/news.dart';
@@ -1089,6 +1090,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     return ListView(physics: const AlwaysScrollableScrollPhysics(), children: [
+      _takersCard(),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
         child: Row(children: [
@@ -1672,6 +1674,45 @@ class _HomeScreenState extends State<HomeScreen> {
     ]);
   }
 
+  // ---- Penalti / duran top atici secimi ----
+  Widget _takersCard() {
+    final sq = [...g.squad(g.teamId)]..sort((a, b) => b.finishing.compareTo(a.finishing));
+    Widget picker(String label, int current, void Function(int) onPick) {
+      return Row(children: [
+        Expanded(child: Text(label)),
+        DropdownButton<int>(
+          value: sq.any((p) => p.id == current) ? current : 0,
+          items: [
+            const DropdownMenuItem<int>(value: 0, child: Text('Otomatik')),
+            for (final p in sq.take(20)) DropdownMenuItem<int>(value: p.id, child: Text('${p.name} (${p.finishing})')),
+          ],
+          onChanged: (v) {
+            if (v != null) onPick(v);
+          },
+        ),
+      ]);
+    }
+
+    return Card(
+      child: ExpansionTile(
+        leading: const Icon(Icons.sports_score),
+        title: const Text('Penaltı ve duran top'),
+        subtitle: const Text('Atıcıları sen seç (parantez: bitiricilik)'),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        children: [
+          picker('Penaltı atıcısı', g.penaltyTakerId, (v) async {
+            await g.setTakers(penalty: v);
+            if (mounted) setState(() {});
+          }),
+          picker('Korner / frikik', g.setPieceTakerId, (v) async {
+            await g.setTakers(setPiece: v);
+            if (mounted) setState(() {});
+          }),
+        ],
+      ),
+    );
+  }
+
   // ---- Fikstur ----
   int? _fxTeam; // null: tum lig (hafta hafta), deger: o takimin tum maclari
   int? _fxWeek; // tum lig gorunumunde secili hafta (null: bu hafta)
@@ -1865,6 +1906,17 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  List<Widget> _matchdayLines() {
+    final f = g.myFixture(g.week);
+    if (f == null) return const [];
+    final ref = g.refereeOf(f);
+    final crowd = crowdFactor(stadiumLevel: g.stadiumLevel, userIsHome: f.home == g.teamId);
+    return [
+      Text('🧑‍⚖️ Hakem: ${refereeLabel(ref)}${ref >= 1.15 ? ' (kart ve penaltı ihtimali yüksek)' : ref < 0.95 ? ' (az kart çıkar)' : ''}'),
+      if (crowd > 1.0) Text('🏟️ Seyirci desteği: ev sahibi avantajı +%${((crowd - 1) * 100).round()}'),
+    ];
+  }
+
   Widget _opponentCard() {
     final r = g.opponentReport();
     if (r == null) return const SizedBox.shrink();
@@ -1883,6 +1935,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           if (r.danger != null) Text('⚠️ Tehlikeli oyuncu: ${r.danger}'),
           if (r.absent > 0) Text('🩹 Rakipte ${r.absent} önemli eksik var'),
+          ..._matchdayLines(),
           const SizedBox(height: 4),
           Text('💡 ${r.tip}'),
         ],

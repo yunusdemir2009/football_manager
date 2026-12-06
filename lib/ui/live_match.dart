@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/engine.dart';
 import '../core/game_state.dart';
 import '../core/match.dart';
+import '../core/matchday.dart';
 import 'widgets.dart';
 
 /// Canli mac: dakika dakika ilerler; duraklatip taktik ve oyuncu degisikligi yapilabilir.
@@ -23,6 +24,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
   bool saving = false;
   bool showAll = false;
   int speedMs = 130;
+  MatchReport? _report;
 
   MatchSession get s => widget.session;
   MatchSide get mine => s.home.isUser ? s.home : s.away;
@@ -289,6 +291,50 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
     }
   }
 
+  Widget _reportCard() {
+    _report ??= buildMatchReport(
+      rng: s.rng,
+      participants: s.participants,
+      isHome: s.participantHome,
+      goals: s.matchGoals,
+      assists: s.matchAssists,
+      yellows: s.yellowsGiven,
+      bans: s.bans,
+      hg: s.hg,
+      ag: s.ag,
+    );
+    final r = _report!;
+    final myHome = s.home.isUser;
+    final mineRated = r.ratings.where((x) => x.home == myHome).toList();
+    final m = r.motm;
+    Color rc(double v) => v >= 7.5 ? Colors.greenAccent : (v >= 6.5 ? Colors.white : (v >= 5.5 ? Colors.amber : Colors.redAccent));
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Maç özeti', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 6),
+          if (m != null)
+            Text('⭐ Maçın adamı: ${m.player.name} (${m.rating.toStringAsFixed(1)})'
+                '${m.goals > 0 ? ' • ${m.goals} gol' : ''}${m.assists > 0 ? ' • ${m.assists} asist' : ''}'),
+          Text('🥅 Şut: ${s.home.shots}-${s.away.shots} • İsabetli: ${s.home.onTarget}-${s.away.onTarget}'),
+          if (s.penaltiesAwarded > 0) Text('⚽ Verilen penaltı: ${s.penaltiesAwarded}'),
+          const Divider(),
+          Text('Oyuncu notları', style: Theme.of(context).textTheme.titleSmall),
+          for (final x in mineRated)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 1),
+              child: Row(children: [
+                Expanded(child: Text('${x.player.name}${x.goals > 0 ? ' ⚽' * x.goals : ''}${x.assists > 0 ? ' 🎯' * x.assists : ''}')),
+                Text(x.rating.toStringAsFixed(1), style: TextStyle(fontWeight: FontWeight.bold, color: rc(x.rating))),
+              ]),
+            ),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final events = s.events.where((e) => showAll || e.important).toList().reversed.toList();
@@ -372,6 +418,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
                 ),
             ]),
           ),
+          if (s.finished) _reportCard(),
           SwitchListTile(
             dense: true,
             title: const Text('Tüm pozisyonları göster'),

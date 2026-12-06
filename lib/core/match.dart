@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'engine.dart';
+import 'matchday.dart';
 
 /// Taktik, diziliş ve dakika dakika canlı maç motoru (UI'dan bağımsız).
 
@@ -9,7 +10,7 @@ class Rating {
   const Rating(this.att, this.def);
 }
 
-const double kBaseGoals = 1.34;
+const double kBaseGoals = 1.24; // penalti eklendigi icin 1,34'ten dusuruldu (toplam ~2,7 gol)
 const double kHomeBoost = 1.12;
 const double kAwayBoost = 0.90;
 const double kSpread = 5.0;
@@ -185,6 +186,8 @@ class MatchSide {
   int onTarget = 0;
   int yellows = 0;
   int reds = 0;
+  int? penaltyTakerId; // kullanicinin sectigi penalti atici
+  int? setPieceTakerId; // korner/frikik kullanicisi
 
   // Hızlı taktik emirleri (Canlı maç)
   // 'normal', 'attack_all', 'park_bus', 'counter'
@@ -233,6 +236,15 @@ class MatchSession {
   final Map<int, int> bans = {}; // ceza (mac sayisi)
   final Map<int, int> yellowsGiven = {}; // bu macta gorulen sari kart
 
+  // Mac gunu: hakem sertligi, seyirci etkisi, oyuncu kayitlari
+  final double refereeFactor;
+  final double homeCrowd;
+  final Map<int, Player> participants = {};
+  final Map<int, bool> participantHome = {};
+  final Map<int, int> matchGoals = {};
+  final Map<int, int> matchAssists = {};
+  int penaltiesAwarded = 0;
+
   Rating? _rh, _ra;
 
   MatchSession({
@@ -242,7 +254,22 @@ class MatchSession {
     required this.avgAtt,
     required this.avgDef,
     this.autoAll = false,
-  });
+    this.refereeFactor = 1.0,
+    this.homeCrowd = 1.0,
+  }) {
+    _recordParticipants();
+  }
+
+  void _recordParticipants() {
+    for (final p in home.xi) {
+      participants[p.id] = p;
+      participantHome[p.id] = true;
+    }
+    for (final p in away.xi) {
+      participants[p.id] = p;
+      participantHome[p.id] = false;
+    }
+  }
 
   bool get finished => minute >= 90;
 
@@ -276,14 +303,17 @@ class MatchSession {
   void step() {
     if (finished) return;
     minute++;
+    _recordParticipants();
     if (_rh == null || _ra == null || minute % 5 == 1) {
       _rh = _rateSide(home);
       _ra = _rateSide(away);
     }
-    final lh = kBaseGoals * kHomeBoost * exp(((_rh!.att - avgAtt) - (_ra!.def - avgDef)) / kSpread) / 90;
+    final lh = kBaseGoals * kHomeBoost * homeCrowd * exp(((_rh!.att - avgAtt) - (_ra!.def - avgDef)) / kSpread) / 90;
     final la = kBaseGoals * kAwayBoost * exp(((_ra!.att - avgAtt) - (_rh!.def - avgDef)) / kSpread) / 90;
     _attack(home, away, lh);
     _attack(away, home, la);
+    _penalty(home, away);
+    _penalty(away, home);
     for (final s in [home, away]) {
       _discipline(s);
       _maybeInjury(s);
@@ -330,12 +360,24 @@ class MatchSession {
         ag++;
       }
       shooter.goalsScored++;
+      matchGoals[shooter.id] = (matchGoals[shooter.id] ?? 0) + 1;
       // Asist sec
       final assistCand = atk.xi.where((p) => p.id != shooter.id && p.grp != 'GK').toList();
       Player? assister;
       if (assistCand.isNotEmpty && rng.nextDouble() < 0.75) {
-        assister = _pick(assistCand, (p) => (p.passing + p.vision + 1) * (p.grp == 'MID' ? 2.0 : 1.0));
-        if (assister != null) assister.assists++;
+        // Duran top (korner/frikik): secilen kullanici sahadaysa onun asisti sayilir
+        final sp = atk.setPieceTakerId;
+        Player? taker;
+        if (sp != null && rng.nextDouble() < 0.25) {
+          for (final c in assistCand) {
+            if (c.id == sp) taker = c;
+          }
+        }
+        assister = taker ?? _pick(assistCand, (p) => (p.passing + p.vision + 1) * (p.grp == 'MID' ? 2.0 : 1.0));
+        if (assister != null) {
+          assister.assists++;
+          matchAssists[assister.id] = (matchAssists[assister.id] ?? 0) + 1;
+        }
       }
 
       final assistStr = assister != null ? ' (Asist: ${assister.name})' : '';
@@ -367,9 +409,40 @@ class MatchSession {
     }
   }
 
+  // ---- penalti ----
+  void _penalty(MatchSide atk, MatchSide def) {
+    if (rng.nextDouble() >= kPenaltyPerMinute * def.pressing.fouls * refereeFactor) return;
+    Player? taker;
+    final want = atk.penaltyTakerId;
+    if (want != null) {
+      for (final p in atk.xi) {
+        if (p.id == want) taker = p;
+      }
+    }
+    taker ??= bestPenaltyTaker(atk.xi);
+    if (taker == null) return;
+    penaltiesAwarded++;
+    atk.shots++;
+    atk.onTarget++;
+    if (rng.nextDouble() < penaltyConversion(taker.finishing)) {
+      if (identical(atk, home)) {
+        hg++;
+      } else {
+        ag++;
+      }
+      taker.goalsScored++;
+      matchGoals[taker.id] = (matchGoals[taker.id] ?? 0) + 1;
+      events.add(MatchEvent(
+          minute, "$minute'  ⚽ PENALTI GOLÜ! ${taker.name} (${atk.teamName})   $hg-$ag", EventKind.goal, atk.teamId));
+    } else {
+      events.add(MatchEvent(
+          minute, "$minute'  🧤 Penaltı! ${taker.name} kaçırdı (${atk.teamName}).", EventKind.save, atk.teamId));
+    }
+  }
+
   // ---- disiplin ----
   void _discipline(MatchSide s) {
-    final foul = s.pressing.fouls;
+    final foul = s.pressing.fouls * refereeFactor;
     if (rng.nextDouble() < kRedPerMinute * foul) {
       final p = _pick(s.xi, (q) => q.grp == 'GK' ? 0.15 : 1.0);
       if (p != null) _sendOff(s, p, 'direkt kırmızı kart gördü!', 2 + rng.nextInt(2));

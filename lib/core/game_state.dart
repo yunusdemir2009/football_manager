@@ -9,6 +9,7 @@ import 'engine.dart';
 import 'euro.dart';
 import 'extras.dart';
 import 'manager.dart';
+import 'matchday.dart';
 import 'match.dart';
 import 'news.dart';
 import 'squad.dart';
@@ -51,6 +52,8 @@ class GameState {
   // Kadro gelisimi (Faz 3)
   Training training = Training.balanced;
   int captainId = 0;
+  int penaltyTakerId = 0; // 0: otomatik (en iyi bitirici)
+  int setPieceTakerId = 0; // 0: otomatik
   List<String> marketNews = []; // AI kulupleri arasi onemli transferler
   List<Bid> bids = []; // kullanicinin oyuncusuna gelen teklifler (kalici degil)
 
@@ -115,6 +118,8 @@ class GameState {
     if (s.target == 0) s._setupSeasonGoals(); // eski kayit
     s.training = Training.values[((m['training'] as int?) ?? 0).clamp(0, Training.values.length - 1).toInt()];
     s.captainId = (m['captain'] as int?) ?? 0;
+    s.penaltyTakerId = (m['pen_taker'] as int?) ?? 0;
+    s.setPieceTakerId = (m['sp_taker'] as int?) ?? 0;
     s.stadiumLevel = (m['stadium_level'] as int?) ?? 1;
     s.facilityLevel = (m['facility_level'] as int?) ?? 1;
     final cr = (m['cup_round'] as int?) ?? 1;
@@ -240,6 +245,8 @@ class GameState {
           'sacked': sacked ? 1 : 0,
           'closed': closed ? 1 : 0,
           'captain': captainId,
+          'pen_taker': penaltyTakerId,
+          'sp_taker': setPieceTakerId,
           'training': training.index,
           'stadium_level': stadiumLevel,
           'facility_level': facilityLevel,
@@ -327,6 +334,15 @@ class GameState {
 
   Future<void> setCaptain(Player p) async {
     captainId = p.id;
+    await _saveMeta();
+  }
+
+  /// Mac icin hakem sertligi (ayni mac hep ayni hakem).
+  double refereeOf(Fixture f) => refereeStrictness(season * 1000 + f.week * 37 + f.home * 7 + f.away);
+
+  Future<void> setTakers({int? penalty, int? setPiece}) async {
+    if (penalty != null) penaltyTakerId = penalty;
+    if (setPiece != null) setPieceTakerId = setPiece;
     await _saveMeta();
   }
 
@@ -436,7 +452,9 @@ class GameState {
       pressing: pressing,
       xi: [...xi],
       bench: [...autoBench(squad(teamId), xi)],
-    );
+    )
+      ..penaltyTakerId = penaltyTakerId == 0 ? null : penaltyTakerId
+      ..setPieceTakerId = setPieceTakerId == 0 ? null : setPieceTakerId;
   }
 
   MatchSide _aiSide(Team t) {
@@ -471,7 +489,15 @@ class GameState {
       final mine = f.home == teamId || f.away == teamId;
       final home = f.home == teamId ? _userSide() : _aiSide(team(f.home));
       final away = f.away == teamId ? _userSide() : _aiSide(team(f.away));
-      final session = MatchSession(rng: rng, home: home, away: away, avgAtt: avgAtt, avgDef: avgDef);
+      final session = MatchSession(
+        rng: rng,
+        home: home,
+        away: away,
+        avgAtt: avgAtt,
+        avgDef: avgDef,
+        refereeFactor: refereeOf(f),
+        homeCrowd: crowdFactor(stadiumLevel: stadiumLevel, userIsHome: f.home == teamId),
+      );
       _sessions.add(session);
       if (mine) {
         live = session;

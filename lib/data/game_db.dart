@@ -104,6 +104,8 @@ class GameDb {
       'euro_round INTEGER DEFAULT 1',
       'euro_won INTEGER DEFAULT 0',
       'coach_level INTEGER DEFAULT 1',
+      'pen_taker INTEGER DEFAULT 0',
+      'sp_taker INTEGER DEFAULT 0',
       'doctor_level INTEGER DEFAULT 1',
     ]) {
       try {
