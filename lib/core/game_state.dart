@@ -5,6 +5,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../data/game_db.dart';
 import 'career.dart';
+import 'club.dart';
 import 'engine.dart';
 import 'euro.dart';
 import 'extras.dart';
@@ -66,6 +67,17 @@ class GameState {
   int totalTrophiesWon = 0;
   int coachLevel = 1; // 1..5: antrenman verimi
   int doctorLevel = 1; // 1..5: sakatlik suresi
+  // Parti C: menajer sozlesmesi, sponsor, bilet, gozlemci, U19, izleme listesi
+  int mgrYears = 3;
+  int mgrWage = 0; // yillik; 0 = henuz belirlenmedi
+  int mgrWealth = 0; // birikmis kisisel servet
+  Sponsor? sponsor;
+  List<Sponsor> sponsorChoices = [];
+  int ticketLevel = 1; // 0 ucuz, 1 normal, 2 pahali
+  int scoutLevel = 1;
+  int u19W = 0, u19D = 0, u19L = 0, u19Gf = 0, u19Ga = 0;
+  Set<int> watch = {};
+  List<int> budgetHistory = []; // bu sezonun haftalik butcesi
   int pressWeek = 0; // basin toplantisi yapilan hafta (bellekte)
 
   // Avrupa kupalari (Faz 4)
@@ -137,6 +149,7 @@ class GameState {
     s.doctorLevel = ((m['doctor_level'] as int?) ?? 1).clamp(1, 5).toInt();
     s.difficulty = Difficulty.values[((m['difficulty'] as int?) ?? 1).clamp(0, Difficulty.values.length - 1).toInt()];
     s.achieved = {for (final r in await gdb.achievements()) r['id'] as String};
+    await s._loadClubExtras(m);
     s.inbox = [
       for (final r in await gdb.inbox())
         NewsItem(r['id'] as int, (r['season'] as int?) ?? 1, (r['week'] as int?) ?? 1,
@@ -259,6 +272,22 @@ class GameState {
           'euro_won': euroTitles,
           'coach_level': coachLevel,
           'doctor_level': doctorLevel,
+          'mgr_years': mgrYears,
+          'mgr_wage': mgrWage,
+          'mgr_wealth': mgrWealth,
+          'sp_name': sponsor?.name,
+          'sp_kind': sponsor?.kind.index ?? 0,
+          'sp_years': sponsor?.years ?? 0,
+          'sp_fixed': sponsor?.fixed ?? 0,
+          'sp_win': sponsor?.perWin ?? 0,
+          'sp_home': sponsor?.perHome ?? 0,
+          'ticket': ticketLevel,
+          'scout_level': scoutLevel,
+          'u19_w': u19W,
+          'u19_d': u19D,
+          'u19_l': u19L,
+          'u19_gf': u19Gf,
+          'u19_ga': u19Ga,
           'cup_won': totalTrophiesWon,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
@@ -534,14 +563,24 @@ class GameState {
     final mine = myFixture(week);
     final sv = squadValue(teamId);
     int net = -(squadWages(teamId) / max(totalWeeks, 1)).round();
+    final sp = sponsor;
+    if (sp != null) net += sponsorFixedWeekly(sp, totalWeeks);
+    if (mgrWage > 0) {
+      final w = (mgrWage / max(totalWeeks, 1)).round();
+      mgrWealth += w; // maas kulup giderinden degil, menajerin cebine
+    }
     if (mine != null && mine.played) {
       final isHome = mine.home == teamId;
       final my = isHome ? mine.hg! : mine.ag!;
       final opp = isHome ? mine.ag! : mine.hg!;
       final stadiumBoost = 1.0 + (stadiumLevel - 1) * 0.25;
       double income = (0.0030 + (isHome ? 0.0012 : 0.0)) * stadiumBoost;
+      if (isHome) income *= ticketIncomeFactor(ticketLevel);
       if (my > opp) income += 0.0008;
       net += (sv * income).round();
+      if (sp != null) net += sponsorMatchBonus(sp, won: my > opp, home: isHome);
+      if (isHome) satisfaction = (satisfaction + ticketMood(ticketLevel)).clamp(0.0, 100.0).toDouble();
+      _playU19(mine);
     }
     myTeam.budget += net;
     batch.update('Teams', {'budget': myTeam.budget}, where: 'id = ?', whereArgs: [teamId]);
@@ -560,7 +599,11 @@ class GameState {
     final sackNow = _updateBoard(mine);
     _weeklyDevelopment(batch, mine);
     _weeklyMarket(batch);
+    _weeklyScout(batch);
     _weeklyMedia();
+    budgetHistory.add(myTeam.budget);
+    batch.insert('BudgetLog', {'season': season, 'week': week, 'budget': myTeam.budget},
+        conflictAlgorithm: ConflictAlgorithm.replace);
     week++;
     live = null;
     _pending.clear();
@@ -720,7 +763,9 @@ class GameState {
           grp: p.grp,
           focus: training,
           morale: p.morale,
-          boost: (1.0 + (facilityLevel - 1) * 0.12) * coachBoost(coachLevel));
+          boost: (1.0 + (facilityLevel - 1) * 0.12) *
+              coachBoost(coachLevel) *
+              (p.age <= 19 && !xi.contains(p.id) ? kU19GrowthBoost : 1.0));
       if (g != 0) {
         p.ca = (p.ca + g).clamp(1, 99).toInt();
         p.value = valueOf(p.ca, p.age);
@@ -996,6 +1041,7 @@ class GameState {
       await _dismiss('Sezon sonunda görevden alındı');
       return;
     }
+    _closeClubContracts();
     euroQual = qualifyComp(pos, teams.length, _myLeagueStrength);
     if (euroQual != EuroComp.none) {
       _notify('${euroQual.emoji} Gelecek sezon ${euroQual.label} oynamaya hak kazandınız!', kind: NewsKind.cup);
@@ -1018,6 +1064,12 @@ class GameState {
     await _loadClubs();
     satisfaction = kStartSatisfaction;
     euroQual = EuroComp.none;
+    sponsor = null;
+    sponsorChoices = [];
+    mgrYears = 3;
+    mgrWage = 0;
+    watch = {};
+    await gdb.db.delete('Watchlist');
     await _ageAndBeginSeason(forceAuto: true);
   }
 
@@ -1294,6 +1346,134 @@ class GameState {
     return null;
   }
 
+  // ---- Parti C: kulup yonetimi ----
+  Future<void> _loadClubExtras(Map<String, Object?> m) async {
+    mgrYears = ((m['mgr_years'] as int?) ?? 3).clamp(0, 9).toInt();
+    mgrWage = (m['mgr_wage'] as int?) ?? 0;
+    if (mgrWage == 0) mgrWage = managerBaseWage(rep);
+    mgrWealth = (m['mgr_wealth'] as int?) ?? 0;
+    final sn = m['sp_name'] as String?;
+    final sy = (m['sp_years'] as int?) ?? 0;
+    sponsor = (sn == null || sy <= 0)
+        ? null
+        : Sponsor(sn, SponsorKind.values[((m['sp_kind'] as int?) ?? 0).clamp(0, 2).toInt()], sy,
+            (m['sp_fixed'] as int?) ?? 0, (m['sp_win'] as int?) ?? 0, (m['sp_home'] as int?) ?? 0);
+    ticketLevel = ((m['ticket'] as int?) ?? 1).clamp(0, 2).toInt();
+    scoutLevel = ((m['scout_level'] as int?) ?? 1).clamp(1, 5).toInt();
+    u19W = (m['u19_w'] as int?) ?? 0;
+    u19D = (m['u19_d'] as int?) ?? 0;
+    u19L = (m['u19_l'] as int?) ?? 0;
+    u19Gf = (m['u19_gf'] as int?) ?? 0;
+    u19Ga = (m['u19_ga'] as int?) ?? 0;
+    watch = {for (final r in await gdb.watchlist()) r['player_id'] as int};
+    budgetHistory = [
+      for (final r in await gdb.budgetLog())
+        if (r['season'] == season) (r['budget'] as int?) ?? 0
+    ];
+    if (sponsor == null) refreshSponsorChoices();
+  }
+
+  void refreshSponsorChoices() {
+    sponsorChoices = sponsorOffers(rng, prestige: rep, stadiumLevel: stadiumLevel);
+  }
+
+  Future<void> acceptSponsor(Sponsor s) async {
+    sponsor = s;
+    sponsorChoices = [];
+    _notify('🤝 ${s.name} ile sponsorluk anlaşması imzalandı (${s.years} yıl).', kind: NewsKind.media);
+    await _saveMeta();
+  }
+
+  Future<void> setTicket(int level) async {
+    ticketLevel = level.clamp(0, 2).toInt();
+    await _saveMeta();
+  }
+
+  int get u19Points => u19W * 3 + u19D;
+
+  void _playU19(Fixture mine) {
+    final home = mine.home == teamId;
+    final oppId = home ? mine.away : mine.home;
+    final mineStr = u19Strength(squad(teamId));
+    final oppStr = u19Strength(squad(oppId));
+    final r = home ? simulateU19(rng, mineStr, oppStr) : simulateU19(rng, oppStr, mineStr);
+    final my = home ? r.$1 : r.$2;
+    final op = home ? r.$2 : r.$1;
+    u19Gf += my;
+    u19Ga += op;
+    if (my > op) {
+      u19W++;
+    } else if (my == op) {
+      u19D++;
+    } else {
+      u19L++;
+    }
+  }
+
+  void _weeklyScout(Batch batch) {
+    final p = scoutFind(rng, players, level: scoutLevel, myTeamId: teamId, exclude: watch);
+    if (p == null) return;
+    watch.add(p.id);
+    batch.insert('Watchlist', {'player_id': p.id}, conflictAlgorithm: ConflictAlgorithm.replace);
+    _notify('🔭 Gözlemci: ${p.name} (${p.age} yaş, güç ${p.ca}, ${'★' * potentialStars(p.pa)}) izleme listesine eklendi.');
+  }
+
+  Future<void> toggleWatch(Player p) async {
+    if (watch.remove(p.id)) {
+      await gdb.db.delete('Watchlist', where: 'player_id = ?', whereArgs: [p.id]);
+    } else {
+      watch.add(p.id);
+      await gdb.db.insert('Watchlist', {'player_id': p.id}, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+  }
+
+  int get scoutCost => scoutUpgradeCost(scoutLevel);
+
+  Future<String?> upgradeScout() async {
+    if (scoutLevel >= 5) return 'Maksimum seviyede (5/5)';
+    if (myTeam.budget < scoutCost) return 'Bütçe yetersiz (${_mil(scoutCost)} gerekli)';
+    myTeam.budget -= scoutCost;
+    scoutLevel++;
+    await gdb.db.update('Teams', {'budget': myTeam.budget}, where: 'id = ?', whereArgs: [teamId]);
+    await _saveMeta();
+    _notify('🔭 Gözlemci ağı genişledi (Seviye $scoutLevel/5).');
+    return null;
+  }
+
+  /// Menajer sozlesmesini yenile: [askPercent] maas artisi istegi. Sonuc metni doner.
+  Future<String> renewManager(int askPercent) async {
+    final ch = managerRenewalChance(rep: rep, sat: satisfaction, askPercent: askPercent);
+    if (rng.nextDouble() < ch) {
+      mgrWage = managerWageWithRaise(rep, askPercent);
+      mgrYears = 3;
+      _notify('✍️ Yönetim sözleşmenizi 3 yıl uzattı (yıllık ${_mil(mgrWage)}).', kind: NewsKind.media);
+      await _saveMeta();
+      return 'Kabul edildi! Yeni maaş: ${_mil(mgrWage)}/yıl, 3 yıl.';
+    }
+    satisfaction = (satisfaction - 3).clamp(0.0, 100.0).toDouble();
+    await _saveMeta();
+    return 'Yönetim talebinizi reddetti (memnuniyet düştü).';
+  }
+
+  void _closeClubContracts() {
+    mgrYears--;
+    if (mgrYears <= 0) {
+      mgrWage = managerBaseWage(rep);
+      mgrYears = 2;
+      _notify('✍️ Menajer sözleşmeniz otomatik yenilendi (2 yıl, ${_mil(mgrWage)}/yıl).');
+    }
+    final sp = sponsor;
+    if (sp != null) {
+      if (sp.years <= 1) {
+        sponsor = null;
+        _notify('🤝 ${sp.name} sponsorluğu sona erdi; yeni teklifler Kulüp sekmesinde.', kind: NewsKind.media);
+      } else {
+        sponsor = Sponsor(sp.name, sp.kind, sp.years - 1, sp.fixed, sp.perWin, sp.perHome);
+      }
+    }
+    if (sponsor == null) refreshSponsorChoices();
+  }
+
   // ---- Antrenor, doktor, basin toplantisi ----
   int get coachUpgradeCost => staffUpgradeCost(coachLevel);
   int get doctorUpgradeCost => staffUpgradeCost(doctorLevel);
@@ -1466,6 +1646,11 @@ class GameState {
     await gdb.db.delete('Offers');
     await _generateFixtures();
     _setupSeasonGoals();
+    u19W = u19D = u19L = u19Gf = u19Ga = 0;
+    budgetHistory = [];
+    await gdb.db.delete('BudgetLog');
+    if (sponsor == null) refreshSponsorChoices();
+    if (mgrWage == 0) mgrWage = managerBaseWage(rep);
     ensureLineup(forceAuto: forceAuto);
     await _saveMeta();
     await _saveTactic();

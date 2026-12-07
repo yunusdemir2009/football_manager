@@ -107,6 +107,22 @@ class GameDb {
       'pen_taker INTEGER DEFAULT 0',
       'sp_taker INTEGER DEFAULT 0',
       'doctor_level INTEGER DEFAULT 1',
+      'mgr_years INTEGER DEFAULT 3',
+      'mgr_wage INTEGER DEFAULT 0',
+      'mgr_wealth INTEGER DEFAULT 0',
+      'sp_name TEXT',
+      'sp_kind INTEGER DEFAULT 0',
+      'sp_years INTEGER DEFAULT 0',
+      'sp_fixed INTEGER DEFAULT 0',
+      'sp_win INTEGER DEFAULT 0',
+      'sp_home INTEGER DEFAULT 0',
+      'ticket INTEGER DEFAULT 1',
+      'scout_level INTEGER DEFAULT 1',
+      'u19_w INTEGER DEFAULT 0',
+      'u19_d INTEGER DEFAULT 0',
+      'u19_l INTEGER DEFAULT 0',
+      'u19_gf INTEGER DEFAULT 0',
+      'u19_ga INTEGER DEFAULT 0',
     ]) {
       try {
         await db.execute('ALTER TABLE Save ADD COLUMN $col');
@@ -123,6 +139,9 @@ class GameDb {
     await db.execute('CREATE TABLE IF NOT EXISTS PlayerHistory('
         'player_id INTEGER, season INTEGER, team_name TEXT, apps INTEGER, goals INTEGER, assists INTEGER, ca INTEGER, '
         'PRIMARY KEY(player_id, season))');
+    await db.execute('CREATE TABLE IF NOT EXISTS Watchlist(player_id INTEGER PRIMARY KEY)');
+    await db.execute('CREATE TABLE IF NOT EXISTS BudgetLog('
+        'season INTEGER, week INTEGER, budget INTEGER, PRIMARY KEY(season, week))');
     await db.execute('CREATE TABLE IF NOT EXISTS Offers(team_id INTEGER PRIMARY KEY, reason TEXT)');
     await db.execute('CREATE TABLE IF NOT EXISTS Career('
         'id INTEGER PRIMARY KEY AUTOINCREMENT, season INTEGER, team_name TEXT, league_name TEXT, '
@@ -179,6 +198,8 @@ class GameDb {
       db.query('News', orderBy: 'id DESC', limit: limit);
 
   Future<List<Map<String, Object?>>> achievements() => db.query('Achievements');
+  Future<List<Map<String, Object?>>> watchlist() => db.query('Watchlist');
+  Future<List<Map<String, Object?>>> budgetLog() => db.query('BudgetLog', orderBy: 'season, week');
 
   Future<List<Map<String, Object?>>> playerHistory(int playerId) =>
       db.query('PlayerHistory', where: 'player_id = ?', whereArgs: [playerId], orderBy: 'season DESC', limit: 8);

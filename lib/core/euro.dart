@@ -69,7 +69,7 @@ Club? pickEuroOpponent(Random rng, List<Club> clubs, Map<int, double> prestige, 
   return pool[rng.nextInt(pool.length)];
 }
 
-int _poisson(Random rng, double lambda) {
+int poisson(Random rng, double lambda) {
   final l = exp(-lambda);
   var k = 0;
   var p = 1.0;
@@ -92,8 +92,8 @@ class TieResult {
 /// Tek mac: gol beklentisi guc farkina baglidir; beraberlikte penalti (guce hafif bagli).
 TieResult playTie(Random rng, double myStr, double oppStr) {
   final diff = (myStr - oppStr).clamp(-20.0, 20.0);
-  final myG = _poisson(rng, 1.3 * exp(0.05 * diff));
-  final oppG = _poisson(rng, 1.3 * exp(-0.05 * diff));
+  final myG = poisson(rng, 1.3 * exp(0.05 * diff));
+  final oppG = poisson(rng, 1.3 * exp(-0.05 * diff));
   if (myG != oppG) return TieResult(myG, oppG, false, myG > oppG);
   final pWin = (0.5 + diff * 0.005).clamp(0.3, 0.7);
   return TieResult(myG, oppG, true, rng.nextDouble() < pWin);

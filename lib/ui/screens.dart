@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/career.dart';
+import '../core/club.dart';
 import '../core/engine.dart';
 import '../core/euro.dart';
 import '../core/extras.dart';
@@ -1234,6 +1235,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (p.teamId == g.teamId) return false;
       if (filter != 'ALL' && p.grp != filter) return false;
       if (transferMode == 'FREE') return p.contract <= 1;
+      if (transferMode == 'WATCH') return g.watch.contains(p.id);
       if (transferMode == 'LOAN') return p.age <= 23 && p.ca >= 50;
       return true;
     }).toList()
@@ -1247,6 +1249,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ButtonSegment(value: 'BUY', label: Text('Satın Al')),
             ButtonSegment(value: 'LOAN', label: Text('Kirala (Gençler)')),
             ButtonSegment(value: 'FREE', label: Text('Sözleşmesi Bitenler')),
+            ButtonSegment(value: 'WATCH', label: Text('İzleme')),
           ],
           selected: {transferMode},
           onSelectionChanged: (v) => setState(() => transferMode = v.first),
@@ -1271,7 +1274,14 @@ class _HomeScreenState extends State<HomeScreen> {
             final p = list[i];
             return ListTile(
               dense: true,
-              title: Text('${p.name}  (${p.ca})'),
+              leading: IconButton(
+                icon: Icon(g.watch.contains(p.id) ? Icons.star : Icons.star_border, color: Colors.amber),
+                onPressed: () async {
+                  await g.toggleWatch(p);
+                  if (mounted) setState(() {});
+                },
+              ),
+              title: Text('${p.name}  (${p.ca}) ${'★' * potentialStars(p.pa)}'),
               subtitle: Text('${p.grp} • ${p.age} yaş • ${g.teamName(p.teamId)}${p.contract <= 1 ? ' • ⚠️ 1 yıl sözleşme' : ''}'),
               trailing: transferMode == 'LOAN'
                   ? FilledButton.tonal(
@@ -1545,7 +1555,125 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       _staffCard(true),
       _staffCard(false),
+      _scoutCard(),
     ]);
+  }
+
+  Widget _scoutCard() {
+    final lvl = g.scoutLevel;
+    return Card(
+      child: ListTile(
+        leading: const Icon(Icons.travel_explore, size: 36, color: Colors.lightBlueAccent),
+        title: Text('Gözlemci Seviyesi: $lvl/5'),
+        subtitle: Text('Haftalık keşif şansı %${20 + 10 * lvl} • izleme listesi: ${g.watch.length} oyuncu'),
+        trailing: lvl >= 5
+            ? const Chip(label: Text('Maksimum'))
+            : FilledButton.tonal(
+                onPressed: () async {
+                  final err = await g.upgradeScout();
+                  if (!mounted) return;
+                  setState(() {});
+                  snack(context, err ?? 'Gözlemci ağı genişledi!');
+                },
+                child: Text('Yükselt: ${money(g.scoutCost)}'),
+              ),
+      ),
+    );
+  }
+
+  Widget _managerCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Icon(Icons.badge, size: 18),
+            const SizedBox(width: 6),
+            Text('Menajer sözleşmesi', style: Theme.of(context).textTheme.titleSmall),
+          ]),
+          const SizedBox(height: 6),
+          Text('Kalan süre: ${g.mgrYears} sezon • Maaş: ${money(g.mgrWage)}/yıl'),
+          Text('Kişisel servet: ${money(g.mgrWealth)}'),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, children: [
+            for (final pct in [0, 10, 25])
+              OutlinedButton(
+                onPressed: () async {
+                  final r = await g.renewManager(pct);
+                  if (!mounted) return;
+                  setState(() {});
+                  snack(context, r);
+                },
+                child: Text(pct == 0 ? 'Yenile' : 'Yenile +%$pct maaş'),
+              ),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  Widget _sponsorCard() {
+    final sp = g.sponsor;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Icon(Icons.handshake, size: 18),
+            const SizedBox(width: 6),
+            Text('Sponsor ve gelir', style: Theme.of(context).textTheme.titleSmall),
+          ]),
+          const SizedBox(height: 6),
+          if (sp != null) Text('${sp.name}: ${sp.summary}'),
+          if (sp == null) ...[
+            const Text('Aktif sponsor yok; bir teklif seçin:'),
+            for (final o in g.sponsorChoices)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(o.name),
+                subtitle: Text(o.summary),
+                trailing: FilledButton.tonal(
+                  onPressed: () async {
+                    await g.acceptSponsor(o);
+                    if (mounted) setState(() {});
+                  },
+                  child: const Text('İmzala'),
+                ),
+              ),
+          ],
+          const SizedBox(height: 8),
+          const Text('Bilet fiyatı (gelir ↔ taraftar memnuniyeti)'),
+          SegmentedButton<int>(
+            segments: [for (var i = 0; i < 3; i++) ButtonSegment(value: i, label: Text(kTicketLabels[i]))],
+            selected: {g.ticketLevel},
+            onSelectionChanged: (v) async {
+              await g.setTicket(v.first);
+              if (mounted) setState(() {});
+            },
+          ),
+          if (g.budgetHistory.length >= 2) ...[
+            const SizedBox(height: 10),
+            Text('Bütçe (bu sezon)', style: Theme.of(context).textTheme.bodySmall),
+            SparkLine(values: [for (final b in g.budgetHistory) b / 1000000.0], color: Colors.lightGreenAccent),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  Widget _u19Card() {
+    final played = g.u19W + g.u19D + g.u19L;
+    return Card(
+      child: ListTile(
+        leading: const Icon(Icons.child_care, size: 32, color: Colors.tealAccent),
+        title: Text('U19 takımı: ${g.u19Points} puan'),
+        subtitle: Text(played == 0
+            ? 'Genç oyuncular (≤19 yaş), ilk 11 dışında kalırsa %40 hızlı gelişir.'
+            : 'O$played G${g.u19W} B${g.u19D} M${g.u19L} • ${g.u19Gf}-${g.u19Ga}\nİlk 11 dışındaki ≤19 yaş oyuncular %40 hızlı gelişir.'),
+        isThreeLine: played > 0,
+      ),
+    );
   }
 
   Widget _staffCard(bool coach) {
@@ -2003,6 +2131,9 @@ class _HomeScreenState extends State<HomeScreen> {
       const SizedBox(height: 12),
       _achievementsSection(),
       const SizedBox(height: 12),
+      _managerCard(),
+      _sponsorCard(),
+      _u19Card(),
       _difficultySection(),
       const SizedBox(height: 12),
       Text('Kariyer geçmişi', style: Theme.of(context).textTheme.titleMedium),
