@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'core/game_state.dart';
 import 'core/settings.dart';
+import 'core/theme/app_theme.dart';
 import 'data/game_db.dart';
 import 'ui/screens.dart';
 
@@ -39,14 +40,8 @@ class FootballManagerApp extends StatelessWidget {
           debugShowCheckedModeBanner: false,
           scrollBehavior: const AppScrollBehavior(),
           themeMode: const [ThemeMode.dark, ThemeMode.light, ThemeMode.system][st.theme],
-          theme: ThemeData(
-            useMaterial3: true,
-            colorScheme: ColorScheme.fromSeed(seedColor: Colors.green, brightness: Brightness.light),
-          ),
-          darkTheme: ThemeData(
-            useMaterial3: true,
-            colorScheme: ColorScheme.fromSeed(seedColor: Colors.green, brightness: Brightness.dark),
-          ),
+          theme: AppTheme.light,
+          darkTheme: AppTheme.dark,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(st.textScale)),
             child: child ?? const SizedBox.shrink(),
