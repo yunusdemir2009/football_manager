@@ -1,0 +1,44 @@
+name: Flutter denetimi
+
+on:
+  push:
+    branches: ['claude/**', main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flutter-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  denetim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Paketler
+        run: flutter pub get
+      - name: Analiz
+        run: flutter analyze --no-fatal-infos
+      - name: Testler
+        # Analiz hata verse de testlerin sonucunu gorelim
+        if: success() || failure()
+        run: flutter test
+      - name: APK
+        run: flutter build apk --release --split-per-abi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: futbol-menajer-apk
+          path: build/app/outputs/flutter-apk/*-release.apk
+          retention-days: 14
