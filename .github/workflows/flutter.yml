@@ -26,6 +26,8 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # .metadata ile ayni surum (android/ dosyalari bununla uretildi)
+          flutter-version: f6ff1529fd6d8af5f706051d9251ac9231c83407
           cache: true
       - name: Paketler
         run: flutter pub get
