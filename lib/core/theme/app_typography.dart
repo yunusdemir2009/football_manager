@@ -1,5 +1,3 @@
-import 'dart:ui' show FontFeature;
-
 import 'package:flutter/material.dart';
 
 /// Tipografi olcegi (sp). Ek paket yok: sistem fontu (Roboto) + tabular rakamlar.

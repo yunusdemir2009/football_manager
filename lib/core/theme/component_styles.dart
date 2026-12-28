@@ -62,15 +62,15 @@ class ComponentStyles {
     );
   }
 
-  static ChipThemeData chipTheme() => ChipThemeData(
+  static ChipThemeData chipTheme() => const ChipThemeData(
         backgroundColor: AppColors.surface,
         selectedColor: AppColors.brandContainer,
         disabledColor: AppColors.surface,
-        side: const BorderSide(color: AppColors.outline),
-        shape: const StadiumBorder(),
-        labelStyle: const TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
-        secondaryLabelStyle: const TextStyle(color: AppColors.brand, fontSize: 12, fontWeight: FontWeight.w600),
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+        side: BorderSide(color: AppColors.outline),
+        shape: StadiumBorder(),
+        labelStyle: TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
+        secondaryLabelStyle: TextStyle(color: AppColors.brand, fontSize: 12, fontWeight: FontWeight.w600),
+        padding: EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
         showCheckmark: false,
       );
 }

@@ -105,7 +105,7 @@ void main() {
     expect(clubGrade(11, 5), 'D');
     expect(clubGrade(15, 5), 'F');
     final l = clubReportLines(
-        pos: 3, target: 5, teamCount: 20, points: 60, gf: 50, ga: 30, budget: 900000, startBudget: 1000000, mood: 'Memnun');
+        pos: 2, target: 5, teamCount: 20, points: 60, gf: 50, ga: 30, budget: 900000, startBudget: 1000000, mood: 'Memnun');
     expect(l.length, 5);
     expect(l.first, contains('A'));
     expect(l[2], contains('+20'));
