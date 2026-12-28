@@ -13,7 +13,7 @@ class Rating {
 const double kBaseGoals = 1.24; // penalti eklendigi icin 1,34'ten dusuruldu (toplam ~2,7 gol)
 const double kHomeBoost = 1.12;
 const double kAwayBoost = 0.90;
-const double kSpread = 5.0;
+const double kSpread = 10.0; // guc farki duyarliligi (tools/check_balance.py)
 const double kFatigue = 0.12; // 90. dakikada, kondisyonu 0 olan oyuncunun CA kaybi orani ust siniri
 const int kMaxSubs = 5;
 const int kBenchSize = 7;

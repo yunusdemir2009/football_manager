@@ -48,7 +48,7 @@ EuroComp qualifyComp(int pos, int teamCount, int leagueStrength) {
 int euroWeek(int round, int totalWeeks) => max(1, (totalWeeks * round / 5).round());
 
 /// Kulup itibarindan (0-100) takim gucu (CA olcegi, kadro ortalamasi ~30-60).
-double euroStrength(double prestige) => 30 + prestige.clamp(0, 100) * 0.3;
+double euroStrength(double prestige) => 38 + prestige.clamp(0, 100) * 0.3;
 
 /// Kupaya uygun rakip secer: diger liglerden, itibar yuzdeligi araliginda; tur ilerledikce rakipler guclenir.
 Club? pickEuroOpponent(Random rng, List<Club> clubs, Map<int, double> prestige, EuroComp comp, int round, Club me) {

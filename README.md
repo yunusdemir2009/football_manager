@@ -15,6 +15,7 @@ flutter build apk --release --split-per-abi
 ```
 python tools/build_game_db.py --src Small_Database.db --out assets/game.db
 ```
+- Dağıtım: yıldızlar güçlü kulüplere, diğerleri lig ve sıra gücüne göre; kaynakta `club` doluysa oyuncu o takıma gider. Denge denetimi: `python tools/check_balance.py assets/game.db 10`.
 - Takım/oyuncu isimlerini değiştirmek: `game.db` içindeki `Teams.name`, `Players.name` sütunlarını düzenleyin (veya `tools/leagues.csv` ve `tools/teams_super_lig.csv` ile yeniden üretin).
 - Yeni lig: `tools/leagues.csv`'ye satır ekleyin.
 - Uygulama DB'yi ilk açılışta asset'ten kopyalar; yeni `game.db` için uygulama verisini silin/yeniden kurun ("Yeni Oyun" da DB'yi asset'ten sıfırlar).

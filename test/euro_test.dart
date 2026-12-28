@@ -63,7 +63,7 @@ void main() {
       }
     }
     expect(pickEuroOpponent(rng, clubs, prestige, EuroComp.none, 1, me), null);
-    expect(euroStrength(0), 30);
-    expect(euroStrength(100), 60);
+    expect(euroStrength(0), 38);
+    expect(euroStrength(100), 68);
   });
 }

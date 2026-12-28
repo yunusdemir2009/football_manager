@@ -1243,19 +1243,17 @@ class GameState {
     if (otherTeams.isEmpty) return 'Rakip bulunamadı.';
     final opp = otherTeams[rng.nextInt(otherTeams.length)];
 
-    final myStr = teamStrength(myXI);
-    final oppStr = teamStrength(squad(opp.id));
-
-    final myGoals = (rng.nextDouble() * (myStr / 25.0) + (rng.nextBool() ? 1 : 0)).round();
-    final oppGoals = (rng.nextDouble() * (oppStr / 25.0)).round();
-
-    final won = myGoals > oppGoals || (myGoals == oppGoals && rng.nextBool());
+    final res = playTie(rng, teamStrength(myXI), teamStrength(autoXI(squad(opp.id), kFormations.first)));
+    final won = res.won;
+    final myGoals = res.my;
+    final oppGoals = res.opp;
     final roundNames = ['Çeyrek Final', 'Yarı Final', 'Büyük Final'];
     final currentRoundName = roundNames[(cupRound - 1).clamp(0, 2)];
 
     if (won) {
       final prize = cupRound * 2000000;
       myTeam.budget += prize;
+      unawaited(gdb.db.update('Teams', {'budget': myTeam.budget}, where: 'id = ?', whereArgs: [teamId]));
       if (cupRound >= 3) {
         cupRound = 4;
         totalTrophiesWon++;
@@ -1301,6 +1299,7 @@ class GameState {
     if (res.won) {
       final prize = euroPrize(euroComp, euroRound);
       myTeam.budget += prize;
+      unawaited(gdb.db.update('Teams', {'budget': myTeam.budget}, where: 'id = ?', whereArgs: [teamId]));
       if (euroRound >= 4) {
         euroRound = 5;
         euroTitles++;

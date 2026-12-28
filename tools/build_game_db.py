@@ -7,7 +7,7 @@ Kullanim:
 Sonradan isim degistirmek icin: game.db icindeki Teams.name / Players.name sutunlarini duzenlemek yeterli.
 Yeni lig eklemek icin leagues.csv'ye satir ekleyip betigi tekrar calistirin.
 """
-import argparse, csv, os, random, sqlite3
+import argparse, csv, math, os, random, sqlite3
 
 SQUAD = {'GK': 3, 'DEF': 8, 'MID': 8, 'FWD': 6}   # takim basi 25 oyuncu
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,6 +28,88 @@ def pos_group(pos):
 def value_of(ca, age):
     f = 1.3 if age <= 23 else 1.0 if age <= 29 else 0.7 if age <= 32 else 0.4
     return int(round((ca / 100.0) ** 4 * 120_000_000 * f, -4))
+
+
+# Denge sabitleri (degistirirsen tools/check_balance.py ile dogrula)
+ELITE_CA = 66               # bu gucun ustundeki yildizlar en iyi kadrolara dagitilir
+LISTED_BUDGET_FACTOR = 0.25  # teams_super_lig.csv tutarlarinin transfer kasasina orani
+BUDGET_PER_VALUE = 0.2       # diger liglerde transfer kasasi / kadro degeri
+
+
+def team_target(strength, r):
+    """Takimin hedef oyuncu gucu: lig gucu + lig ici sira (r: 0 en guclu, 1 en zayif)."""
+    return 35 + 2.7 * strength + 5 * math.exp(-2.0 * r) - 2
+
+
+def load_pool(path):
+    """Mevki grubuna gore oyuncu havuzu: (ca,name,age,pos,fin,pas,tak,vis,sta,pa,club), gucluden zayifa."""
+    src = sqlite3.connect(path)
+    pool = {g: [] for g in SQUAD}
+    q = "SELECT name,age,position,finishing,passing,tackling,vision,stamina,ca,pa,club FROM Players"
+    for name, age, pos, fin, pas, tak, vis, sta, ca, pa, club in src.execute(q):
+        age, ca = int(age), int(ca)
+        if not 16 <= age <= 39:
+            continue
+        pa = max(ca, min(100, int(pa or ca)))
+        pool[pos_group(pos)].append((ca, name, age, (pos or '').strip(), fin, pas, tak, vis, sta, pa, (club or '').strip()))
+    src.close()
+    for g in pool:
+        pool[g].sort(key=lambda p: (-p[0], p[1]))
+    return pool
+
+
+def assign_players(teams, pool, rng):
+    """Once kulup bilgisi eslesenler, sonra yildizlar, sonra takim gucune en yakin oyuncular."""
+    by_name = {t['name'].casefold(): t for t in teams}
+    used = {g: set() for g in SQUAD}
+    slots = {}  # mevki -> bos yerler [istenen guc, esitlik bozucu, takim, dolu mu], gucluden zayifa
+    for g, quota in SQUAD.items():
+        filled = {t['id']: 0 for t in teams}
+        for i, p in enumerate(pool[g]):
+            t = by_name.get(p[10].casefold())
+            if t and filled[t['id']] < quota:
+                t['squad'].append((g, p)); filled[t['id']] += 1; used[g].add(i)
+        starters = max(1, round(quota * 0.5))  # ilk yarisi as kadro, kalani yedek
+        slots[g] = [[team_target(t['strength'], t['r']) + (2 if k < starters else -5) + rng.gauss(0, 2.5),
+                     rng.random(), t, False]
+                    for t in teams for k in range(filled[t['id']], quota)]
+        slots[g].sort(key=lambda s: (-s[0], s[1]))
+
+    # Yildizlar (tum mevkiler, gucluden zayifa): en yuksek puanli takima; her yildiz sonraki sansini azaltir.
+    open_slots = {g: {} for g in SQUAD}
+    for g in SQUAD:
+        for s in slots[g]:
+            open_slots[g].setdefault(s[2]['id'], []).append(s)
+    stars = {t['id']: 0 for t in teams}
+    group_stars = {(t['id'], g): 0 for t in teams for g in SQUAD}
+    elite = sorted(((p, g, i) for g in SQUAD for i, p in enumerate(pool[g]) if p[0] >= ELITE_CA and i not in used[g]),
+                   key=lambda x: (-x[0][0], x[0][1]))
+    for p, g, i in elite:
+        free = [t for t in teams if open_slots[g].get(t['id'])]
+        if not free:
+            continue
+        best = max(free, key=lambda t: team_target(t['strength'], t['r'])
+                   - 2.0 * group_stars[t['id'], g] - 0.8 * stars[t['id']] + rng.gauss(0, 0.8))
+        open_slots[g][best['id']].pop(0)[3] = True
+        best['squad'].append((g, p)); used[g].add(i)
+        group_stars[best['id'], g] += 1; stars[best['id']] += 1
+
+    for g in SQUAD:  # kalan yerler: hedef guce en yakin oyuncu
+        by_ca = {}
+        for i, p in enumerate(pool[g]):
+            if i not in used[g] and p[0] < ELITE_CA:
+                by_ca.setdefault(p[0], []).append(i)
+        for lst in by_ca.values():
+            rng.shuffle(lst)
+        for s in slots[g]:
+            if s[3]:
+                continue
+            want = max(1, min(ELITE_CA - 1, round(s[0])))
+            keys = [c for c, lst in by_ca.items() if lst]
+            if not keys:
+                raise SystemExit('Havuz yetersiz: ' + g)
+            c = min(keys, key=lambda k: (abs(k - want), -k))
+            s[2]['squad'].append((g, pool[g][by_ca[c].pop()]))
 
 
 def load_real_names():
@@ -81,15 +163,6 @@ def main():
         leagues = list(csv.DictReader(f))
     leagues.sort(key=lambda l: -int(l['strength']))  # guclu ligler havuzun ustunden alir
 
-    src = sqlite3.connect(a.src)
-    pool = {g: [] for g in SQUAD}
-    for name, age, pos, fin, pas, tak, vis, sta, ca in src.execute(
-            "SELECT name,age,position,finishing,passing,tackling,vision,stamina,ca FROM Players"):
-        pool[pos_group(pos)].append((int(ca), name, int(age), (pos or '').strip(), fin, pas, tak, vis, sta))
-    for g in pool:
-        pool[g].sort(key=lambda p: -p[0])
-    used = {g: set() for g in SQUAD}
-
     if os.path.exists(a.out):
         os.remove(a.out)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
@@ -109,44 +182,35 @@ def main():
         (2, 'UEFA Avrupa Ligi', 'uefa', 'tablo:5-6'),
         (3, 'UEFA Konferans Ligi', 'uefa', 'tablo:7')])  # simulasyonu henuz yok
 
-    n_teams = n_players = 0
+    teams = []  # her biri: dict(id, name, lig gucu, sira orani, listedeki butce, kadro)
     for lg in leagues:
         db.execute("INSERT INTO Leagues VALUES(?,?,?,?)", (int(lg['id']), lg['country'], lg['name'], int(lg['strength'])))
         names, budgets = load_teams_for(lg, rng)
         n = len(names)
         order = sorted(range(n), key=lambda i: -budgets[i])  # butceye gore guc sirasi
-        ids = []
+        rank = {team: r for r, team in enumerate(order)}
         for i in range(n):
             cur = db.execute("INSERT INTO Teams(name,league_id,budget) VALUES(?,?,?)", (names[i], int(lg['id']), budgets[i]))
-            ids.append(cur.lastrowid)
-        rank = {team: r for r, team in enumerate(order)}
-        for g, quota in SQUAD.items():
-            need = n * quota
-            size = len(pool[g])
-            start = int((10 - int(lg['strength'])) * 0.012 * size)
-            width = max(need * 3, int(0.06 * size))
-            avail = [i for i in range(start, min(size, start + width)) if i not in used[g]]
-            if len(avail) < need:  # bant dolduysa alttan tamamla
-                avail += [i for i in range(start + width, size) if i not in used[g]][:need - len(avail)]
-            if len(avail) < need:
-                raise SystemExit('Havuz yetersiz: ' + g)
-            pick = sorted(rng.sample(avail, need))
-            used[g].update(pick)
-            chunk = [pool[g][i] for i in pick]
-            cap = [quota] * n
-            for p in chunk:  # iyiden kotuye: guclu takimlar daha yuksek olasiliklu
-                cand = [t for t in range(n) if cap[t] > 0]
-                w = [pow(2.718281828, -4.0 * rank[t] / n) for t in cand]
-                t = rng.choices(cand, weights=w)[0]
-                cap[t] -= 1
-                ca, name, age, pos, fin, pas, tak, vis, sta = p
-                pa = min(100, ca + (rng.randint(5, 20) if age < 23 else rng.randint(0, 5)))
-                v = value_of(ca, age)
-                db.execute("INSERT INTO Players(name,age,team_id,position,grp,finishing,passing,tackling,vision,stamina,ca,pa,value,wage) "
-                           "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                           (name, age, ids[t], pos, g, fin, pas, tak, vis, sta, ca, pa, v, int(v * 0.12)))
-                n_players += 1
-        n_teams += n
+            teams.append({'id': cur.lastrowid, 'name': names[i], 'league': lg['name'], 'strength': int(lg['strength']),
+                          'r': rank[i] / max(n - 1, 1), 'listed': budgets[i], 'squad': []})
+
+    assign_players(teams, load_pool(a.src), rng)
+
+    n_players = 0
+    for team in teams:
+        total = 0
+        for g, p in team['squad']:
+            ca, name, age, pos, fin, pas, tak, vis, sta, pa, _ = p
+            v = value_of(ca, age)
+            total += v
+            db.execute("INSERT INTO Players(name,age,team_id,position,grp,finishing,passing,tackling,vision,stamina,ca,pa,value,wage) "
+                       "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (name, age, team['id'], pos, g, fin, pas, tak, vis, sta, ca, pa, v, int(v * 0.12)))
+            n_players += 1
+        # Butce = transfer kasasi. Super Lig listesi oranlari korunarak olceklenir; digerleri kadro degerine gore.
+        budget = team['listed'] * LISTED_BUDGET_FACTOR if team['league'] == 'Süper Lig' else total * BUDGET_PER_VALUE
+        db.execute("UPDATE Teams SET budget=? WHERE id=?", (int(round(budget, -5)), team['id']))
+    n_teams = len(teams)
     db.commit(); db.execute('VACUUM'); db.close()
     print(f'Lig: {len(leagues)} | Takim: {n_teams} | Oyuncu: {n_players} | Boyut: {os.path.getsize(a.out)/1e6:.2f} MB')
 
