@@ -18,6 +18,8 @@ import '../core/news.dart';
 import '../core/squad.dart';
 import '../data/game_db.dart';
 import 'live_match.dart';
+import 'player_screen.dart';
+import 'squad_table.dart';
 import 'widgets.dart';
 
 String money(int v) {
@@ -359,11 +361,12 @@ class HomeScreen extends StatefulWidget {
 
 
 class _HomeScreenState extends State<HomeScreen> {
-  int tab = -1; // -1: ana sayfa (menü); 0..5: bölümler
+  int tab = 0; // alt menü: 0 Maç, 1 Kadro, 2 Taktik, 3 Transfer, 4 Kulüp
+  bool showNews = false;
   bool busy = false;
   GameState get g => widget.game;
 
-  static const _sectionNames = ['Maç', 'Tablo ve İstatistik', 'Taktik', 'Haberler', 'Transfer', 'Kulüp', 'Fikstür'];
+  static const _sectionNames = ['Maç', 'Kadro', 'Taktik', 'Transfer', 'Kulüp'];
   int _lastUnread = 0;
   int _lastWeek = 0;
   int _lastSeason = 0;
@@ -395,12 +398,39 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() => busy = false);
   }
 
-  void _openSection(int i) => setState(() => tab = i);
-
-  Future<void> _closeSection() async {
-    if (tab == 3) await g.markAllRead();
-    if (mounted) setState(() => tab = -1);
+  Future<void> _closeNews() async {
+    await g.markAllRead();
+    if (mounted) setState(() => showNews = false);
   }
+
+  void _openSettings() {
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => SettingsScreen(game: g, slot: widget.slot)))
+        .then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  /// Mac sekmesi: genel bakis, puan tablosu ve fikstur alt sekmeleri.
+  Widget _matchHome() => DefaultTabController(
+        length: 3,
+        child: Column(children: [
+          const TabBar(tabs: [Tab(text: 'Genel'), Tab(text: 'Tablo'), Tab(text: 'Fikstür')]),
+          Expanded(
+            child: TabBarView(
+              physics: const NeverScrollableScrollPhysics(),
+              children: [_matchTab(), _tableTab(), _fixtureTab()],
+            ),
+          ),
+        ]),
+      );
+
+  Widget _squadTab() => SquadTable(
+        players: g.squad(g.teamId),
+        starters: g.myXI.map((p) => p.id).toSet(),
+        captainId: g.captainId,
+        onTap: _showPlayerProfile,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -409,148 +439,61 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) _checkNewsSound();
     });
     final unread = g.unreadCount;
-    final inHub = tab < 0;
-    final pages = [_matchTab(), _tableTab(), _tacticTab(), _newsTab(), _transferTab(), _clubTab(), _fixtureTab()];
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
-        if (tab >= 0) {
-          _closeSection();
+        if (showNews) {
+          _closeNews();
+        } else if (tab != 0) {
+          setState(() => tab = 0);
         } else {
           _confirmExitToMainMenu();
         }
       },
       child: Scaffold(
         appBar: AppBar(
-          leading: inHub ? null : IconButton(icon: const Icon(Icons.arrow_back), onPressed: _closeSection),
-          title: Text(inHub ? '${g.myTeam.name} • Sezon ${g.season}' : _sectionNames[tab]),
+          leading: showNews
+              ? IconButton(icon: const Icon(Icons.arrow_back), onPressed: _closeNews)
+              : Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: TeamBadge(name: g.myTeam.name, size: 32),
+                ),
+          title: Text(showNews ? 'Haberler' : (tab == 0 ? g.myTeam.name : _sectionNames[tab]),
+              overflow: TextOverflow.ellipsis),
           actions: [
-            IconButton(
-              tooltip: 'Haberler',
-              icon: Badge(
-                isLabelVisible: unread > 0,
-                label: Text('$unread'),
-                child: Icon(unread > 0 ? Icons.mark_email_unread : Icons.mail_outline,
-                    color: unread > 0 ? Colors.amber : null),
-              ),
-              onPressed: () {
-                if (tab != 3) _openSection(3);
-              },
-            ),
-            if (inHub)
+            if (!showNews)
               IconButton(
-                icon: const Icon(Icons.home_outlined),
-                tooltip: 'Kayıt / Ana Menü',
-                onPressed: () => _confirmExitToMainMenu(),
+                tooltip: 'Haberler',
+                icon: Badge(
+                  isLabelVisible: unread > 0,
+                  label: Text(unread > 9 ? '9+' : '$unread'),
+                  child: const Icon(Icons.notifications_none),
+                ),
+                onPressed: () => setState(() => showNews = true),
               ),
+            IconButton(icon: const Icon(Icons.settings_outlined), tooltip: 'Ayarlar', onPressed: _openSettings),
+            IconButton(icon: const Icon(Icons.logout), tooltip: 'Kayıt / Ana Menü', onPressed: _confirmExitToMainMenu),
           ],
           bottom: busy ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator()) : null,
         ),
-        body: inHub ? _hub() : pages[tab],
-      ),
-    );
-  }
-
-  // ---- Ana sayfa (menü) ----
-  Widget _menuTile(IconData icon, String label, VoidCallback onTap, {bool alert = false, int badge = 0}) {
-    final color = alert ? Colors.amber : null;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Center(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Badge(
-              isLabelVisible: badge > 0,
-              label: Text('$badge'),
-              child: Icon(icon, size: 30, color: color),
-            ),
-            const SizedBox(height: 6),
-            Text(label, style: TextStyle(color: color, fontWeight: alert ? FontWeight.bold : FontWeight.normal)),
-          ]),
+        body: showNews ? _newsTab() : [_matchHome, _squadTab, _tacticTab, _transferTab, _clubTab][tab](),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: tab,
+          onDestinationSelected: (i) async {
+            if (showNews) await _closeNews();
+            if (mounted) setState(() => tab = i);
+          },
+          destinations: const [
+            NavigationDestination(icon: Icon(Icons.sports_soccer), label: 'Maç'),
+            NavigationDestination(icon: Icon(Icons.groups_outlined), label: 'Kadro'),
+            NavigationDestination(icon: Icon(Icons.dashboard_customize_outlined), label: 'Taktik'),
+            NavigationDestination(icon: Icon(Icons.swap_horiz), label: 'Transfer'),
+            NavigationDestination(icon: Icon(Icons.business_outlined), label: 'Kulüp'),
+          ],
         ),
       ),
     );
-  }
-
-  Widget _hub() {
-    final next = g.myFixture(g.week);
-    final unread = g.unreadCount;
-    final over = g.seasonOver;
-    return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(over ? 'Sezon bitti' : 'Hafta ${g.week} / ${g.totalWeeks}',
-                style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 6),
-            if (!over)
-              next == null
-                  ? const Text('Bu hafta maçınız yok (bay).')
-                  : Row(children: [
-                      TeamBadge(name: g.teamName(next.home), size: 26),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text('${g.teamName(next.home)} – ${g.teamName(next.away)}')),
-                    ]),
-            const SizedBox(height: 8),
-            Wrap(spacing: 16, runSpacing: 4, children: [
-              Text('Sıra: ${g.myPos}. (hedef ${g.target}.)'),
-              Text('Bütçe: ${money(g.myTeam.budget)}'),
-              Text('Yönetim: ${g.satisfaction.round()}/100'),
-            ]),
-          ]),
-        ),
-      ),
-      const SizedBox(height: 8),
-      if (over)
-        FilledButton.icon(
-          onPressed: () => _openSection(0),
-          icon: const Icon(Icons.emoji_events),
-          label: const Text('Sezon Sonu'),
-        )
-      else ...[
-        FilledButton.icon(
-          onPressed: busy ? null : _playLive,
-          icon: const Icon(Icons.play_arrow),
-          label: Text(next == null ? 'Haftayı Geç' : 'Maça Çık (canlı)'),
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: busy ? null : () => _run(g.quickPlayWeek),
-          icon: const Icon(Icons.fast_forward),
-          label: const Text('Hızlı Simüle'),
-        ),
-      ],
-      const SizedBox(height: 12),
-      GridView.count(
-        crossAxisCount: 2,
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        mainAxisSpacing: 8,
-        crossAxisSpacing: 8,
-        childAspectRatio: 1.7,
-        children: [
-          _menuTile(Icons.sports_soccer, 'Maç', () => _openSection(0)),
-          _menuTile(Icons.leaderboard, 'Tablo', () => _openSection(1)),
-          _menuTile(Icons.dashboard_customize, 'Taktik', () => _openSection(2)),
-          _menuTile(unread > 0 ? Icons.mark_email_unread : Icons.mail_outline, 'Haberler', () => _openSection(3),
-              alert: unread > 0, badge: unread),
-          _menuTile(Icons.swap_horiz, 'Transfer', () => _openSection(4)),
-          _menuTile(Icons.business, 'Kulüp', () => _openSection(5)),
-          _menuTile(Icons.calendar_month, 'Fikstür', () => _openSection(6)),
-          _menuTile(Icons.save_outlined, 'Kayıt / Ana Menü', _confirmExitToMainMenu),
-          _menuTile(Icons.settings, 'Ayarlar', () {
-            Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => SettingsScreen(game: g, slot: widget.slot)))
-                .then((_) {
-              if (mounted) setState(() {});
-            });
-          }),
-        ],
-      ),
-    ]);
   }
 
   Future<void> _confirmExitToMainMenu() async {
@@ -623,6 +566,7 @@ class _HomeScreenState extends State<HomeScreen> {
       Text('Hafta ${g.week} / ${g.totalWeeks}', style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 8),
       _boardCard(compact: true),
+      Text('Bütçe ${money(g.myTeam.budget)} · Hedef: ${g.target}. sıra', style: Theme.of(context).textTheme.bodySmall),
       const SizedBox(height: 8),
       if (next == null)
         const Text('Bu hafta maçınız yok (bay).')
@@ -880,95 +824,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _showPlayerProfile(Player p) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(children: [
-                CircleAvatar(
-                  radius: 28,
-                  backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-                  child: Text(p.grp, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(p.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                    Text('${p.position} • ${g.teamName(p.teamId)}${p.isLoan == 1 ? ' (Kiralık)' : ''}'),
-                  ]),
-                ),
-                Text('CA: ${p.ca}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.greenAccent)),
-              ]),
-              if (p.teamId == g.teamId)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text('Potansiyel: ${'★' * ((p.pa - 40) ~/ 10).clamp(1, 5).toInt()}  (en fazla ${p.pa})'),
-                ),
-              const Divider(height: 24),
-              Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
-                _profileStat('Maç', '${p.appearances}'),
-                _profileStat('Gol', '${p.goalsScored}'),
-                _profileStat('Asist', '${p.assists}'),
-                _profileStat('Moral', '${moodEmoji(p.morale)} ${p.morale}'),
-              ]),
-              const SizedBox(height: 12),
-              Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
-                _profileStat('Bitiricilik', '${p.finishing}'),
-                _profileStat('Pas', '${p.passing}'),
-                _profileStat('Müdahale', '${p.tackling}'),
-                _profileStat('Vizyon', '${p.vision}'),
-              ]),
-              const SizedBox(height: 12),
-              Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
-                _profileStat('Yaş', '${p.age}'),
-                _profileStat('Piyasa Değeri', money(p.value)),
-                _profileStat('Yıllık Maaş', money(p.wage)),
-                _profileStat('Sözleşme', '${p.contract} Yıl'),
-              ]),
-              if (p.teamId == g.teamId)
-                FutureBuilder<List<Map<String, Object?>>>(
-                  future: g.gdb.playerHistory(p.id),
-                  builder: (ctx, snap) {
-                    final rows = snap.data ?? const <Map<String, Object?>>[];
-                    if (rows.isEmpty) return const SizedBox.shrink();
-                    return Padding(
-                      padding: const EdgeInsets.only(top: 12),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        const Text('Sezon geçmişi', style: TextStyle(fontWeight: FontWeight.bold)),
-                        if (rows.length >= 2) ...[
-                          const SizedBox(height: 6),
-                          SparkLine(
-                            values: [for (final r in rows.reversed) ((r['ca'] as int?) ?? 0).toDouble(), p.ca.toDouble()],
-                            height: 56,
-                          ),
-                          const Text('Gelişim (CA)', style: TextStyle(fontSize: 11, color: Colors.white38)),
-                        ],
-                        for (final r in rows)
-                          Text('Sezon ${r['season']}: ${r['team_name']} • ${r['apps']} maç • ${r['goals']} gol • ${r['assists']} asist • CA ${r['ca']}',
-                              style: const TextStyle(fontSize: 12, color: Colors.white70)),
-                      ]),
-                    );
-                  },
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _profileStat(String title, String val) {
-    return Column(children: [
-      Text(val, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-      const SizedBox(height: 2),
-      Text(title, style: const TextStyle(fontSize: 11, color: Colors.white54)),
-    ]);
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => PlayerScreen(game: g, player: p))).then((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   // ---- Taktik / Kadro ----
@@ -1378,7 +1236,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     if (ok != true) return;
     await _run(() => g.acceptOffer(o));
-    if (mounted) setState(() => tab = -1);
+    if (mounted) setState(() => tab = 0);
   }
 
   Widget _dismissedScreen() => Scaffold(
