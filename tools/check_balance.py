@@ -6,7 +6,7 @@ Kullanim: python check_balance.py ../assets/game.db [kSpread]
 import math, random, sqlite3, statistics as st, sys
 
 db = sqlite3.connect(sys.argv[1])
-K = float(sys.argv[2]) if len(sys.argv) > 2 else 8.0
+K = float(sys.argv[2]) if len(sys.argv) > 2 else 20.0
 squads = {}
 for tid, grp, ca in db.execute('SELECT team_id,grp,ca FROM Players'):
     squads.setdefault(tid, {}).setdefault(grp, []).append(ca)

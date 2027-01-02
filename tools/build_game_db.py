@@ -7,7 +7,7 @@ Kullanim:
 Sonradan isim degistirmek icin: game.db icindeki Teams.name / Players.name sutunlarini duzenlemek yeterli.
 Yeni lig eklemek icin leagues.csv'ye satir ekleyip betigi tekrar calistirin.
 """
-import argparse, csv, math, os, random, sqlite3
+import argparse, csv, math, os, random, sqlite3, unicodedata
 
 SQUAD = {'GK': 3, 'DEF': 8, 'MID': 8, 'FWD': 6}   # takim basi 25 oyuncu
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -41,6 +41,145 @@ def team_target(strength, r):
     return 35 + 2.7 * strength + 5 * math.exp(-2.0 * r) - 2
 
 
+# ---- Gercek kadrolar -------------------------------------------------------
+# tools/squads/top5_2026_11.csv: 5 buyuk lig, Transfermarkt degerleri (19.11.2026),
+#   huggingface.co/datasets/minmaxxxer/transfermarkt-player-market-values-2026-11 (CC BY 4.0)
+# tools/squads/super_lig.txt: Super Lig, Ingilizce Vikipedi (CC BY-SA 4.0); yas/guc tahmindir.
+TOP5 = {'Premier League': 'Premier League', 'LaLiga': 'La Liga', 'Serie A': 'Serie A',
+        'Bundesliga': 'Bundesliga', 'Ligue 1': 'Ligue 1'}
+CLUB_NAMES = {
+    'AFC Bournemouth': 'Bournemouth', 'Arsenal FC': 'Arsenal', 'Brentford FC': 'Brentford',
+    'Brighton & Hove Albion': 'Brighton', 'Chelsea FC': 'Chelsea', 'Everton FC': 'Everton',
+    'Fulham FC': 'Fulham', 'Liverpool FC': 'Liverpool', 'Sunderland AFC': 'Sunderland',
+    'Athletic Bilbao': 'Athletic Club', 'Atlético de Madrid': 'Atlético Madrid', 'CA Osasuna': 'Osasuna',
+    'Celta de Vigo': 'Celta Vigo', 'Deportivo A Coruña': 'Deportivo La Coruña', 'Deportivo Alavés': 'Alavés',
+    'Elche CF': 'Elche', 'FC Barcelona': 'Barcelona', 'Getafe CF': 'Getafe', 'Levante UD': 'Levante',
+    'Málaga CF': 'Málaga', 'RCD Espanyol Barcelona': 'Espanyol', 'Real Betis Balompié': 'Real Betis',
+    'Sevilla FC': 'Sevilla', 'Valencia CF': 'Valencia', 'Villarreal CF': 'Villarreal',
+    'AC Milan': 'Milan', 'AC Monza': 'Monza', 'ACF Fiorentina': 'Fiorentina', 'AS Roma': 'Roma',
+    'Atalanta BC': 'Atalanta', 'Bologna FC 1909': 'Bologna', 'Cagliari Calcio': 'Cagliari',
+    'Como 1907': 'Como', 'Frosinone Calcio': 'Frosinone', 'Genoa CFC': 'Genoa', 'Inter Milan': 'Inter',
+    'Juventus FC': 'Juventus', 'Parma Calcio 1913': 'Parma', 'SS Lazio': 'Lazio', 'SSC Napoli': 'Napoli',
+    'Torino FC': 'Torino', 'US Lecce': 'Lecce', 'US Sassuolo': 'Sassuolo', 'Udinese Calcio': 'Udinese',
+    'Venezia FC': 'Venezia',
+    '1.FC Köln': 'Köln', '1.FC Union Berlin': 'Union Berlin', '1.FSV Mainz 05': 'Mainz',
+    'Bayer 04 Leverkusen': 'Bayer Leverkusen', 'FC Augsburg': 'Augsburg', 'FC Bayern Munich': 'Bayern Münih',
+    'FC Schalke 04': 'Schalke 04', 'SC Freiburg': 'Freiburg', 'SC Paderborn 07': 'Paderborn',
+    'SV 07 Elversberg': 'Elversberg', 'SV Werder Bremen': 'Werder Bremen', 'TSG 1899 Hoffenheim': 'Hoffenheim',
+    'AJ Auxerre': 'Auxerre', 'AS Monaco': 'Monaco', 'Angers SCO': 'Angers', 'ESTAC Troyes': 'Troyes',
+    'FC Lorient': 'Lorient', 'FC Toulouse': 'Toulouse', 'LOSC Lille': 'Lille', 'Le Havre AC': 'Le Havre',
+    'Le Mans FC': 'Le Mans', 'OGC Nice': 'Nice', 'Olympique Lyon': 'Lyon', 'Olympique Marseille': 'Marsilya',
+    'Paris Saint-Germain': 'PSG', 'RC Lens': 'Lens', 'RC Strasbourg Alsace': 'Strasbourg',
+    'Stade Brestois 29': 'Brest', 'Stade Rennais FC': 'Rennes'}
+POSITIONS = {'Goalkeeper': 'GK', 'Centre-Back': 'D C', 'Left-Back': 'D L', 'Right-Back': 'D R',
+             'Defensive Midfield': 'DM', 'Central Midfield': 'M C', 'Attacking Midfield': 'AM C',
+             'Left Midfield': 'M L', 'Right Midfield': 'M R', 'Left Winger': 'AM L', 'Right Winger': 'AM R'}
+GROUPS = {'Goalkeeper': 'GK', 'Defender': 'DEF', 'Midfielder': 'MID', 'Striker': 'FWD'}
+# Super Lig yildizlari: (guc, yas). Listede olmayanlarin gucu takim gucunden tahmin edilir.
+STARS = {
+    'Victor Osimhen': (81, 28), 'Rafael Leão': (79, 27), 'Leroy Sané': (75, 30), 'Gabriel Sara': (75, 27),
+    'Wilfried Singo': (74, 26), 'Davinson Sánchez': (73, 30), 'Uğurcan Çakır': (73, 30),
+    'Barış Alper Yılmaz': (74, 26), 'Lucas Torreira': (72, 30), 'İlkay Gündoğan': (70, 36),
+    'Yunus Akgün': (70, 26), 'Abdülkerim Bardakcı': (68, 32), 'Roland Sallai': (69, 29),
+    'Ismail Jakobs': (68, 27), 'Aleksey Batrakov': (72, 21), 'Lesley Ugochukwu': (69, 22),
+    'Mario Lemina': (66, 33), 'Mohamed Salah': (80, 34), 'André Onana': (72, 30), 'Richarlison': (72, 29),
+    'Fabinho': (69, 33), 'Ernest Muçi': (68, 25), 'Paul Onuachu': (68, 32), 'Stefan Savić': (62, 35),
+    'Mason Greenwood': (79, 25), 'Ederson': (75, 33), 'Nathan Aké': (73, 31), 'Milan Škriniar': (73, 31),
+    'Mattéo Guendouzi': (74, 27), 'Marco Asensio': (73, 30), "N'Golo Kanté": (69, 35),
+    'Romelu Lukaku': (72, 33), 'Kerem Aktürkoğlu': (73, 28), 'Nélson Semedo': (70, 33),
+    'Jayden Oosterwolde': (70, 25), 'Vedat Muriqi': (70, 32), 'İsmail Yüksek': (70, 27),
+    'Alexander Nübel': (73, 30), 'Dušan Vlahović': (76, 26), 'Leandro Trossard': (73, 32),
+    'Orkun Kökçü': (74, 26), 'Wilfred Ndidi': (71, 30), 'Emmanuel Agbadou': (71, 29),
+    'Fabio Miretti': (69, 23), 'Tiago Djaló': (66, 26), 'Václav Černý': (68, 29),
+    'Semih Kılıçsoy': (66, 21), 'Milot Rashica': (65, 30), 'Andreas Skov Olsen': (68, 27),
+    'Eldor Shomurodov': (66, 31), 'Alban Lafont': (67, 27), 'Youssoufa Moukoko': (64, 22),
+    'Cengiz Ünder': (66, 29), 'Çağlar Söyüncü': (65, 30), 'Mohamed Diomande': (68, 25)}
+EXTRA_TR_BUDGET = 16_000_000
+# Vikipedi'de OS/FV ayrimi kaba: kanat oyunculari hucumcu sayilir.
+WINGERS = {'Rafael Leão', 'Leroy Sané', 'Barış Alper Yılmaz', 'Yunus Akgün', 'Marco Asensio', 'Leandro Trossard', 'Václav Černý'}
+
+
+def fold(s):
+    s = unicodedata.normalize('NFKD', s.casefold().replace('ı', 'i'))
+    return ''.join(c for c in s if not unicodedata.combining(c))
+
+
+def attributes(grp, ca, rng):
+    """Bitiricilik, pas, mudahale, vizyon, dayaniklilik (1-20)."""
+    base = ca / 5.0
+    off = {'GK': (-11, -5, -10, -5, -4), 'DEF': (-6, -1, 2, -3, 1),
+           'MID': (-2, 2, -1, 2, 1), 'FWD': (2, -1, -8, -1, 0)}[grp]
+    return [max(1, min(20, round(base + o + rng.gauss(0, 1.3)))) for o in off]
+
+
+def potential(ca, age, rng):
+    return max(ca, min(95, int(ca + max(0, 24 - age) * 2.2 + rng.uniform(0, 3))))
+
+
+def real_player(name, age, grp, pos, ca, rng):
+    fin, pas, tak, vis, sta = attributes(grp, ca, rng)
+    return (grp, (ca, name, age, pos, fin, pas, tak, vis, sta, potential(ca, age, rng), ''))
+
+
+def ca_from_value(value, age):
+    """Piyasa degerinden guc (yasli oyuncu degerinden iyidir, genc oyuncu degerinden zayif)."""
+    ca = 17 * math.log10(max(value, 50_000)) - 58
+    ca += max(0, age - 29) * 1.8 - max(0, 22 - age) * 2.0
+    return max(30, min(91, round(ca)))
+
+
+def load_top5(rng):
+    """lig adi -> [(takim, kadro)], kadro degerine gore gucluden zayifa."""
+    clubs = {}
+    with open(os.path.join(HERE, 'squads', 'top5_2026_11.csv'), encoding='utf-8') as f:
+        for r in csv.DictReader(f):
+            if r['name'] in STARS:  # Super Lig'e gitmis (veri kasim tarihli)
+                continue
+            age = int(float(r['age'] or 24))
+            value = float(r['market_value_eur'] or 500_000)
+            grp = GROUPS[r['position_group']]
+            pos = POSITIONS.get(r['position'], 'S' if grp == 'FWD' else 'M C')
+            key = (TOP5[r['league']], CLUB_NAMES.get(r['club'], r['club']))
+            clubs.setdefault(key, []).append((value, real_player(r['name'], age, grp, pos, ca_from_value(value, age), rng)))
+    out = {}
+    for (league, club), players in sorted(clubs.items(), key=lambda c: -sum(v for v, _ in c[1])):
+        out.setdefault(league, []).append((club, [p for _, p in players]))
+    return out
+
+
+def load_super_lig(budgets, ages, rng):
+    """[(takim, kadro)] ve butceler. ages: eski havuzdaki tekil isim -> bugunku yas."""
+    rows = []
+    with open(os.path.join(HERE, 'squads', 'super_lig.txt'), encoding='utf-8') as f:
+        for line in f:
+            if line.strip() and not line.startswith('#'):
+                rows.append(line.rstrip('\n').split('|'))
+    rows.sort(key=lambda r: -budgets.get(r[0], EXTRA_TR_BUDGET))
+    out = []
+    for i, row in enumerate(rows):
+        target = team_target(7, i / max(len(rows) - 1, 1))
+        squad = []
+        for grp, pos, names in zip(('GK', 'DEF', 'MID', 'FWD'), ('GK', 'D C', 'M C', 'S'), row[1:5]):
+            for k, name in enumerate(names.split(',')):
+                if name in STARS:
+                    ca, age = STARS[name]
+                else:
+                    age = ages.get(fold(name)) or rng.randint(20, 30)
+                    # listede sonda olanlar cogunlukla genc yedektir
+                    ca = round(target - 3 - (6 if grp == 'GK' and k else 0) + rng.gauss(0, 3.5) - max(0, 21 - age) * 3)
+                    ca = max(35, min(68, ca))
+                g, ps = ('FWD', 'AM L') if name in WINGERS else (grp, pos)
+                squad.append(real_player(name, age, g, ps, ca, rng))
+        out.append((row[0], squad))
+    return out
+
+
+def trim(squad):
+    """En fazla 3 kaleci + 27 saha oyuncusu (en gucluler)."""
+    best = sorted(squad, key=lambda s: -s[1][0])
+    return [s for s in best if s[0] == 'GK'][:3] + [s for s in best if s[0] != 'GK'][:27]
+
+
 def load_pool(path):
     """Mevki grubuna gore oyuncu havuzu: (ca,name,age,pos,fin,pas,tak,vis,sta,pa,club), gucluden zayifa."""
     src = sqlite3.connect(path)
@@ -59,7 +198,7 @@ def load_pool(path):
 
 
 def assign_players(teams, pool, rng):
-    """Once kulup bilgisi eslesenler, sonra yildizlar, sonra takim gucune en yakin oyuncular."""
+    """(Gercek kadrosu olmayan ligler.) Once kulup bilgisi eslesenler, sonra yildizlar, sonra takim gucune en yakin oyuncular."""
     by_name = {t['name'].casefold(): t for t in teams}
     used = {g: set() for g in SQUAD}
     slots = {}  # mevki -> bos yerler [istenen guc, esitlik bozucu, takim, dolu mu], gucluden zayifa
@@ -126,16 +265,11 @@ REAL_NAMES = load_real_names()
 
 
 def load_teams_for(league, rng):
+    """Gercek kadrosu olmayan ligin takim adlari ve gecici butceleri."""
     n = int(league['teams'])
     strength = int(league['strength'])
     names, budgets = [], []
-    if league['name'] == 'Süper Lig':
-        with open(os.path.join(HERE, 'teams_super_lig.csv'), encoding='utf-8') as f:
-            rows = list(csv.DictReader(f))
-        rows = rows[:n]
-        for r in rows:
-            names.append(r['name'].strip()); budgets.append(int(r['budget']))
-    elif REAL_NAMES.get(int(league['id'])):
+    if REAL_NAMES.get(int(league['id'])):
         for nm in REAL_NAMES[int(league['id'])][:n]:
             names.append(nm); budgets.append(0)  # butce asagida guce gore uretilir
         # 0 olan butceleri sirayla doldur
@@ -182,19 +316,40 @@ def main():
         (2, 'UEFA Avrupa Ligi', 'uefa', 'tablo:5-6'),
         (3, 'UEFA Konferans Ligi', 'uefa', 'tablo:7')])  # simulasyonu henuz yok
 
+    pool = load_pool(a.src)
+    by_name = {}
+    for g in pool:
+        for p in pool[g]:
+            by_name.setdefault(fold(p[1]), []).append(p[2])
+    ages = {n: v[0] + 10 for n, v in by_name.items() if len(v) == 1 and v[0] + 10 <= 38}
+    with open(os.path.join(HERE, 'teams_super_lig.csv'), encoding='utf-8') as f:
+        tr_budgets = {r['name'].strip(): int(r['budget']) for r in csv.DictReader(f)}
+    real = load_top5(rng)
+    real['Süper Lig'] = load_super_lig(tr_budgets, ages, rng)
+
     teams = []  # her biri: dict(id, name, lig gucu, sira orani, listedeki butce, kadro)
     for lg in leagues:
         db.execute("INSERT INTO Leagues VALUES(?,?,?,?)", (int(lg['id']), lg['country'], lg['name'], int(lg['strength'])))
-        names, budgets = load_teams_for(lg, rng)
+        squads = real.get(lg['name'])
+        if squads:
+            names = [s[0] for s in squads]
+            budgets = [tr_budgets.get(nm, EXTRA_TR_BUDGET) if lg['name'] == 'Süper Lig' else 0 for nm in names]
+        else:
+            names, budgets = load_teams_for(lg, rng)
         n = len(names)
         order = sorted(range(n), key=lambda i: -budgets[i])  # butceye gore guc sirasi
         rank = {team: r for r, team in enumerate(order)}
         for i in range(n):
             cur = db.execute("INSERT INTO Teams(name,league_id,budget) VALUES(?,?,?)", (names[i], int(lg['id']), budgets[i]))
             teams.append({'id': cur.lastrowid, 'name': names[i], 'league': lg['name'], 'strength': int(lg['strength']),
-                          'r': rank[i] / max(n - 1, 1), 'listed': budgets[i], 'squad': []})
+                          'r': rank[i] / max(n - 1, 1), 'listed': budgets[i],
+                          'real': bool(squads), 'squad': trim(squads[i][1]) if squads else []})
 
-    assign_players(teams, load_pool(a.src), rng)
+    # Gercek kadrolardaki isimler ve eski yildizlar havuzdan cikarilir.
+    taken = {fold(p[1]) for t in teams if t['real'] for _, p in t['squad']}
+    for g in pool:
+        pool[g] = [p for p in pool[g] if fold(p[1]) not in taken and p[0] < ELITE_CA]
+    assign_players([t for t in teams if not t['real']], pool, rng)
 
     n_players = 0
     for team in teams:

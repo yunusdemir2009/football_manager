@@ -11,11 +11,12 @@ flutter build apk --release --split-per-abi
 ```
 
 ## Veri
-`assets/game.db` oyunun veritabanıdır (32 lig, 479 takım, ~12 bin oyuncu). Üretmek için:
+`assets/game.db` oyunun veritabanıdır (32 lig, 478 takım, ~12 bin oyuncu). Üretmek için:
 ```
 python tools/build_game_db.py --src Small_Database.db --out assets/game.db
 ```
-- Dağıtım: yıldızlar güçlü kulüplere, diğerleri lig ve sıra gücüne göre; kaynakta `club` doluysa oyuncu o takıma gider. Denge denetimi: `python tools/check_balance.py assets/game.db 10`.
+- Gerçek kadrolar: Premier League, La Liga, Serie A, Bundesliga, Ligue 1 (`tools/squads/top5_2026_11.csv`; kaynak: [Transfermarkt Player Market Values, Kasım 2026](https://huggingface.co/datasets/minmaxxxer/transfermarkt-player-market-values-2026-11), CC BY 4.0; güç ve özellikler piyasa değerinden türetilir) ve Süper Lig (`tools/squads/super_lig.txt`; İngilizce Vikipedi, CC BY-SA 4.0; yaş ve güçler kısmen tahmin).
+- Diğer 26 lig: eski havuzdan dağıtılır (temsilîdir). Denge denetimi: `python tools/check_balance.py assets/game.db 20`.
 - Takım/oyuncu isimlerini değiştirmek: `game.db` içindeki `Teams.name`, `Players.name` sütunlarını düzenleyin (veya `tools/leagues.csv` ve `tools/teams_super_lig.csv` ile yeniden üretin).
 - Yeni lig: `tools/leagues.csv`'ye satır ekleyin.
 - Uygulama DB'yi ilk açılışta asset'ten kopyalar; yeni `game.db` için uygulama verisini silin/yeniden kurun ("Yeni Oyun" da DB'yi asset'ten sıfırlar).

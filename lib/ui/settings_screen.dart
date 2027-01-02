@@ -156,6 +156,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 6),
           const Text('Yedek, cihazda uygulamanın kendi klasöründe tutulur; uygulama silinirse yedek de silinir.',
               style: TextStyle(fontSize: 12, color: Colors.white38)),
+          const Divider(height: 32),
+          Text('Veri kaynakları', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text(
+              '5 büyük lig kadroları: Transfermarkt Player Market Values, Kasım 2026 '
+              '(huggingface.co/datasets/minmaxxxer, CC BY 4.0; güç ve özellikler bu değerlerden türetildi). '
+              'Süper Lig kadroları: İngilizce Vikipedi (CC BY-SA 4.0).',
+              style: Theme.of(context).textTheme.bodySmall),
         ]),
       ),
     );
