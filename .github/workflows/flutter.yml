@@ -39,6 +39,9 @@ jobs:
         # Analiz hata verse de testlerin sonucunu gorelim
         if: success() || failure()
         run: flutter test
+      # Ekran goruntuleri gunluge base64 yazilir (tasarimi gormek icin)
+      - name: Ekran görüntüleri
+        run: flutter test tools/shots_test.dart
       - name: APK
         run: flutter build apk --release --split-per-abi
       - uses: actions/upload-artifact@v4
