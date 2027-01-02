@@ -85,9 +85,11 @@ void main() {
     await shot('03_fikstur');
     await tapText('Kadro');
     await shot('04_kadro');
+    await tester.tap(find.text('Güç'));
+    await settle();
     await tapText('Victor Osimhen');
     await shot('05_profil');
-    await tester.pageBack();
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
     await settle();
     await tapText('Taktik');
     await shot('06_taktik');
